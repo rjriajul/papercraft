@@ -38,6 +38,14 @@ pub struct PdfHit {
     pub boxes: Vec<PdfTextBox>,
 }
 
+/// A tappable link on a page: where it sits, and either a web address or a page in this file.
+#[derive(uniffi::Record)]
+pub struct PdfLink {
+    pub area: PdfTextBox,
+    pub uri: Option<String>,
+    pub page: Option<u32>,
+}
+
 /// A PDF file, opened once and drawn one page at a time.
 #[derive(uniffi::Object)]
 pub struct PdfFile {
@@ -220,6 +228,53 @@ impl PdfFile {
             Ok(hits)
         })
     }
+
+    /// The links on page `index` that lead somewhere: a web address or a page of this file. Empty past the last page.
+    pub fn page_links(&self, index: u32) -> Result<Vec<PdfLink>, CoreError> {
+        if index as usize >= self.sizes.len() {
+            return Ok(Vec::new());
+        }
+        let count = self.sizes.len() as u32;
+        let size = self.sizes[index as usize];
+        self.with_doc(move |doc| {
+            let page = Self::page(index, doc)?;
+            let mut links: Vec<PdfLink> = Vec::new();
+            for link in page.links().iter() {
+                let action = link.action();
+                let uri = action.as_ref().and_then(|a| a.as_uri_action()).and_then(|u| u.uri().ok()).filter(|u| !u.trim().is_empty());
+                // A page link names its target directly (/Dest) or through a GoTo action. PDFium's /Dest lookup also
+                // reads GoToR actions, whose page belongs to another file, so only a missing or GoTo action counts.
+                let dest = match &action {
+                    None => link.destination(),
+                    Some(a) => a.as_local_destination_action().and_then(|l| l.destination().ok()),
+                };
+                let target = dest.and_then(|d| d.page_index().ok()).and_then(|p| u32::try_from(p).ok()).filter(|&p| p < count);
+                if uri.is_none() && target.is_none() {
+                    continue;
+                }
+                let Ok(rect) = link.rect() else { continue };
+                let b = drawn_box(&page, rect)?;
+                let area = PdfTextBox {
+                    left: b.left.max(0.0),
+                    top: b.top.max(0.0),
+                    right: b.right.min(size.width),
+                    bottom: b.bottom.min(size.height),
+                };
+                // A link with no /Rect (all zeros) or entirely off the page can't be tapped.
+                if !(area.left < area.right && area.top < area.bottom) {
+                    continue;
+                }
+                // PDFium's link walk returns the first link at or after each /Annots slot, so a link that follows
+                // other annotations comes back once per slot before it.
+                let key = |a: &PdfTextBox| (a.left, a.top, a.right, a.bottom);
+                if links.iter().any(|l| key(&l.area) == key(&area) && l.uri == uri && l.page == target) {
+                    continue;
+                }
+                links.push(PdfLink { area, uri, page: target });
+            }
+            Ok(links)
+        })
+    }
 }
 
 impl Drop for PdfFile {
@@ -308,6 +363,27 @@ mod tests {
         let pdf = PdfFile::open(fixture("issue6010_1.pdf"), Some("abc".into())).unwrap();
         assert_eq!(pdf.page_count(), 1);
         assert!(pdf.page_text(0).unwrap().unwrap().contains("Issue 6010"));
+    }
+
+    // links.pdf: made for these tests. Page 1 has a web link at the top and a link to page 2 below it, plus a sticky
+    // note listed first, a link into another file, a link with no /Rect and one off the page: none of those count.
+    #[test]
+    fn page_links_find_web_and_page_targets() {
+        let pdf = PdfFile::open(fixture("links.pdf"), None).unwrap();
+        let links = pdf.page_links(0).unwrap();
+        assert_eq!(links.len(), 2);
+        let web = links.iter().find(|l| l.uri.is_some()).expect("a web link");
+        assert_eq!(web.uri.as_deref(), Some("https://example.com/papercraft"));
+        assert_eq!(web.page, None);
+        // Rect [72 700 300 724] in PDF space (origin bottom-left) on a 792 pt tall page.
+        let a = &web.area;
+        assert!((a.left - 72.0).abs() < 0.5 && (a.right - 300.0).abs() < 0.5, "{:?}", (a.left, a.right));
+        assert!((a.top - 68.0).abs() < 0.5 && (a.bottom - 92.0).abs() < 0.5, "{:?}", (a.top, a.bottom));
+        let go = links.iter().find(|l| l.uri.is_none()).expect("a page link");
+        assert_eq!(go.page, Some(1));
+        assert!(go.area.top > a.bottom, "the page link sits below the web link");
+        assert!(pdf.page_links(1).unwrap().is_empty());
+        assert!(pdf.page_links(2).unwrap().is_empty());
     }
 
     #[test]

@@ -21,6 +21,9 @@ data class PageBox(val left: Float, val top: Float, val right: Float, val bottom
     }
 }
 
+/** A tappable area on a page that opens [uri] or jumps to page [page] (0-based). */
+data class PageLink(val area: PageBox, val uri: String?, val page: Int?)
+
 /** A match on page [page]: one box per line it spans, or none when the file only says which page holds it. */
 data class PageHit(val page: Int, val boxes: List<PageBox>)
 

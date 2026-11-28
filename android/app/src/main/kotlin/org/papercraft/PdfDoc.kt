@@ -28,8 +28,15 @@ class PdfDoc private constructor(private val file: PdfFile) : Pages {
     /** Page [index]'s size in points as drawn, or null past the last page. */
     fun pageSize(index: Int): PdfPageSize? = file.pageSize(index.toUInt())
 
-    /** Page [index]'s text, or null past the last page. */
-    suspend fun pageText(index: Int): String? = withContext(Dispatchers.IO) { file.pageText(index.toUInt()) }
+    override suspend fun text(index: Int): String? = withContext(Dispatchers.IO) { file.pageText(index.toUInt()) }
+
+    override suspend fun links(index: Int): List<PageLink> = withContext(Dispatchers.IO) {
+        val size = file.pageSize(index.toUInt()) ?: return@withContext emptyList()
+        file.pageLinks(index.toUInt()).map {
+            val a = it.area
+            PageLink(PageBox.fromPoints(a.left, a.top, a.right, a.bottom, size.width, size.height), it.uri, it.page?.toInt())
+        }
+    }
 
     /** Boxes over each case-insensitive match of [query], page by page; stops between pages once cancelled. */
     override suspend fun find(query: String, limit: Int): List<PageHit> = withContext(Dispatchers.IO) {

@@ -39,6 +39,8 @@ class OfficePages private constructor(private val doc: OfficeDoc, log: OpenLog?)
         bitmap
     }
 
+    override suspend fun text(index: Int): String? = withContext(Dispatchers.IO) { texts[index] ?: doc.pageText(index.toUInt()) }
+
     /** The pages holding a case-insensitive match of [query], one hit per page; stops between pages once cancelled. */
     // Limit: hits name pages only, with no boxes; the core's page drawing would have to report where each run of text lands to lift it.
     override suspend fun find(query: String, limit: Int): List<PageHit> = withContext(Dispatchers.IO) {

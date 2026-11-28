@@ -1,6 +1,13 @@
 package org.papercraft
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
@@ -13,6 +20,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -32,7 +40,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -40,6 +50,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +60,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -55,6 +70,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -71,6 +87,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -79,9 +96,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlinx.coroutines.launch
 
 /** Where a zoom step wants the view: scroll [x], scroll the list by [dy], once the content is [width] px wide. */
 private class ZoomAnchor(val x: Float, val dy: Float, val width: Int)
@@ -99,6 +116,12 @@ interface Pages {
 
     /** Matches of [query] in page order, at most [limit]; stops between pages once its coroutine is cancelled. */
     suspend fun find(query: String, limit: Int): List<PageHit>
+
+    /** Page [index]'s text for copying, or null when the file has none to give. */
+    suspend fun text(index: Int): String? = null
+
+    /** Page [index]'s links. */
+    suspend fun links(index: Int): List<PageLink> = emptyList()
 
     /** Frees the file once any render in flight has finished. */
     fun closeLater()
@@ -135,6 +158,8 @@ fun PagedViewer(
         var shown by remember(doc) { mutableIntStateOf(doc.pageCount ?: 1) }
         var thumbSaved by remember(doc) { mutableStateOf(false) }
         var pagesSheet by remember { mutableStateOf(false) }
+        var textSheet by remember { mutableStateOf<Int?>(null) }
+        val context = LocalContext.current
         val density = LocalDensity.current
         val hits = rememberHits<PageHit>(
             find, doc,
@@ -209,7 +234,18 @@ fun PagedViewer(
                     }
                 }
                 .pointerInput(Unit) {
-                    detectTapGestures(onTap = { onTap() }, onDoubleTap = { p -> animateZoomTo(if (zoom > 1f) 1f else 2f, p) })
+                    detectTapGestures(
+                        onTap = { onTap() },
+                        onDoubleTap = { p -> animateZoomTo(if (zoom > 1f) 1f else 2f, p) },
+                        // Long-press a page to read and copy its text.
+                        onLongPress = { p ->
+                            val info = list.layoutInfo
+                            textSheet = info.visibleItemsInfo.firstOrNull {
+                                val top = it.offset - info.viewportStartOffset
+                                p.y >= top && p.y < top + it.size
+                            }?.index
+                        },
+                    )
                 }
                 .horizontalScroll(hScroll),
         ) {
@@ -225,6 +261,8 @@ fun PagedViewer(
             ) {
                 items(shown) { i ->
                     var page by remember { mutableStateOf<ImageBitmap?>(null) }
+                    var links by remember { mutableStateOf(emptyList<PageLink>()) }
+                    LaunchedEffect(i) { links = runCatching { doc.links(i) }.getOrDefault(emptyList()) }
                     LaunchedEffect(renderWidth) {
                         // A broken page shows blank instead of crashing the app.
                         val bitmap = runCatching { doc.render(i, renderWidth) }
@@ -256,6 +294,11 @@ fun PagedViewer(
                         ) {
                             page?.let { Image(it, null, Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }, contentScale = ContentScale.FillBounds) }
                             hitsOnPage[i]?.let { PageHighlights(hits, it, find.current) }
+                            if (links.isNotEmpty()) PageLinks(links, onLongPress = { textSheet = i }) { link ->
+                                val target = link.page
+                                if (target != null) scope.launch { list.animateScrollToItem(target.coerceAtMost(shown - 1)) }
+                                else link.uri?.let { openLink(context, it) }
+                            }
                         }
                     }
                 }
@@ -296,9 +339,12 @@ fun PagedViewer(
                         Icon(painterResource(R.drawable.ic_zoom_in), "Zoom in")
                     }
                     IconButton({ animateZoomTo(1f, center) }, enabled = zoom > 1f) { Icon(painterResource(R.drawable.ic_fit), "Fit to width") }
+                    IconButton({ textSheet = current - 1 }) { Icon(painterResource(R.drawable.ic_copy), "Show page text") }
                 }
             }
         }
+
+        textSheet?.let { index -> PageTextSheet(doc, index) { textSheet = null } }
 
         if (pagesSheet) {
             ModalBottomSheet({ pagesSheet = false }) {
@@ -336,4 +382,90 @@ fun PagedViewer(
             }
         }
     }
+}
+
+/**
+ * An invisible button over each link, so a tap (or TalkBack) follows it instead of toggling the bars.
+ * A long press still opens the page's text, as it does anywhere else on the page.
+ */
+@Composable
+private fun PageLinks(links: List<PageLink>, onLongPress: () -> Unit, onOpen: (PageLink) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    for (link in links) {
+        val a = link.area
+        Box(
+            Modifier.offset(maxWidth * a.left, maxHeight * a.top)
+                .size(maxWidth * (a.right - a.left), maxHeight * (a.bottom - a.top))
+                .combinedClickable(
+                    onClickLabel = if (link.page != null) "go to page" else "open link",
+                    onLongClickLabel = "show page text",
+                    onLongClick = onLongPress,
+                ) { onOpen(link) }
+                // A long address is cut so TalkBack doesn't read all of it.
+                .semantics { contentDescription = link.page?.let { "Link to page ${it + 1}" } ?: "Link: ${link.uri.orEmpty().take(80)}" },
+        )
+    }
+}
+
+/** Page [index]'s text, ready to select or copy whole. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PageTextSheet(doc: Pages, index: Int, onClose: () -> Unit) {
+    val context = LocalContext.current
+    // Limit: a page's first 100,000 characters; more makes the sheet slow and the copy too big for the clipboard.
+    val text by produceState<String?>(null, doc, index) { value = runCatching { doc.text(index) }.getOrNull().orEmpty().take(100_000) }
+    // A link's address is often not on the page ("watch this"), so the sheet lists them too.
+    val addresses by produceState(emptyList<String>(), doc, index) {
+        value = runCatching { doc.links(index) }.getOrDefault(emptyList()).mapNotNull { it.uri }.distinct()
+    }
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Text on page ${index + 1}", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                val t = text
+                if (!t.isNullOrBlank()) TextButton({ copyText(context, t) }) { Text("Copy all") }
+            }
+            when {
+                text == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+                text.isNullOrBlank() -> Text(
+                    "This page has no text to copy. It may be a scanned picture.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // Press and hold to pick part of it.
+                else -> SelectionContainer(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(text.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                        if (addresses.isNotEmpty()) {
+                            Text("Links on this page", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                            Text(addresses.joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun copyText(context: Context, text: String) {
+    val copied = runCatching { context.getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(ClipData.newPlainText("Page text", text)) }
+    // Android 13 and later confirm a copy themselves.
+    if (copied.isFailure) Toast.makeText(context, "Papercraft couldn't copy this text.", Toast.LENGTH_SHORT).show()
+    else if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+}
+
+/** Opens a web or mail link from a file. Other schemes (intent:, file:, content:, javascript:) stay closed: the file isn't trusted. */
+private fun openLink(context: Context, link: String) {
+    if (!isWebOrMailLink(link)) {
+        Toast.makeText(context, "Papercraft doesn't open this kind of link.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val view = Intent(Intent.ACTION_VIEW, Uri.parse(link.trim()).normalizeScheme()).addCategory(Intent.CATEGORY_BROWSABLE)
+    if (runCatching { context.startActivity(view) }.isFailure) {
+        Toast.makeText(context, "No app here can open this link.", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** True for http, https and mailto links: the only kinds a file may open. */
+internal fun isWebOrMailLink(link: String): Boolean {
+    val t = link.trim()
+    return ':' in t && t.substringBefore(':').lowercase() in setOf("http", "https", "mailto")
 }
