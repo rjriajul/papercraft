@@ -7,23 +7,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +33,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -44,40 +44,24 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // A file handed to us by another app ("Open with"); only on first launch, not after recreation.
         val launchUri = intent?.data.takeIf { savedInstanceState == null }
-        setContent { PapercraftTheme { App(launchUri) } }
+        val settings = Settings(this)
+        setContent {
+            var mode by remember { mutableStateOf(settings.theme) }
+            val dark = mode.isDark(isSystemInDarkTheme())
+            // Status and navigation bar icons follow the app's theme, not the system's, when the two differ.
+            DisposableEffect(dark) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val style = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent)
+                enableEdgeToEdge(style, style)
+                onDispose {}
+            }
+            PapercraftTheme(mode) { App(launchUri, mode) { mode = it; settings.theme = it } }
+        }
     }
 }
 
-// Seed #2B579A, from Material Theme Builder.
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF2B579A), onPrimary = Color.White,
-    primaryContainer = Color(0xFFD6E3FF), onPrimaryContainer = Color(0xFF001B3E),
-    secondary = Color(0xFF565F71), secondaryContainer = Color(0xFFDAE2F9), onSecondaryContainer = Color(0xFF131C2B),
-    background = Color(0xFFF9F9FF), surface = Color(0xFFF9F9FF), onSurface = Color(0xFF191C20),
-    surfaceVariant = Color(0xFFE0E2EC), onSurfaceVariant = Color(0xFF44474E),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF3F3FA), surfaceContainer = Color(0xFFEDEDF4),
-    surfaceContainerHigh = Color(0xFFE7E8EE), surfaceContainerHighest = Color(0xFFE2E2E9),
-    outline = Color(0xFF74777F), outlineVariant = Color(0xFFC4C6D0),
-    inverseSurface = Color(0xFF2E3036), inverseOnSurface = Color(0xFFF0F0F7), inversePrimary = Color(0xFFAAC7FF),
-)
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFFAAC7FF), onPrimary = Color(0xFF0A305F),
-    primaryContainer = Color(0xFF284777), onPrimaryContainer = Color(0xFFD6E3FF),
-    secondary = Color(0xFFBEC6DC), secondaryContainer = Color(0xFF3E4759), onSecondaryContainer = Color(0xFFDAE2F9),
-    background = Color(0xFF111318), surface = Color(0xFF111318), onSurface = Color(0xFFE2E2E9),
-    surfaceVariant = Color(0xFF44474E), onSurfaceVariant = Color(0xFFC4C6D0),
-    surfaceContainerLowest = Color(0xFF0C0E13), surfaceContainerLow = Color(0xFF191C20), surfaceContainer = Color(0xFF1D2024),
-    surfaceContainerHigh = Color(0xFF282A2F), surfaceContainerHighest = Color(0xFF33353A),
-    outline = Color(0xFF8E9099), outlineVariant = Color(0xFF44474E),
-    inverseSurface = Color(0xFFE2E2E9), inverseOnSurface = Color(0xFF2E3036), inversePrimary = Color(0xFF2B579A),
-)
-
 @Composable
-fun PapercraftTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, content = content)
-
-@Composable
-fun App(launchUri: Uri?) {
+fun App(launchUri: Uri?, themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val store = remember { Recents(context) }
@@ -86,10 +70,11 @@ fun App(launchUri: Uri?) {
     var recents by remember { mutableStateOf(store.load()) }
     var file by rememberSaveable(stateSaver = DocFileSaver) { mutableStateOf<DocFile?>(null) }
     var launching by rememberSaveable { mutableStateOf(launchUri != null) }
+    var restored by rememberSaveable(stateSaver = DocFileSaver) { mutableStateOf<DocFile?>(null) }
 
     suspend fun openUri(uri: Uri) {
-        // Keeps access after restart, if the sending app allows it.
-        runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        // Keeps access after restart (read and write when the provider allows it), if the sending app allows it.
+        context.keepAccess(uri)
         val (f, readable) = withContext(Dispatchers.IO) { context.describe(uri) to context.isReachable(uri) }
         // An unreadable file still opens (the viewer explains why) but stays out of Recent.
         if (readable) recents = store.add(f)
@@ -103,9 +88,11 @@ fun App(launchUri: Uri?) {
     }
 
     fun openRecent(f: DocFile) = scope.launch {
-        if (withContext(Dispatchers.IO) { context.isReachable(f.uri) }) {
-            recents = store.add(f)
-            file = f
+        // Fresh size, version and write access: the stored ones are from the last time it was opened.
+        val fresh = withContext(Dispatchers.IO) { if (context.isReachable(f.uri)) context.describe(f.uri) else null }
+        if (fresh != null) {
+            recents = store.add(fresh)
+            file = fresh
         } else {
             val result = snackbar.showSnackbar(
                 "Can't open \"${f.name}\". It was moved or deleted.",
@@ -116,7 +103,6 @@ fun App(launchUri: Uri?) {
     }
 
     fun back() {
-        // Opened from another app? Go straight back there.
         val intent = activity?.intent
         if (intent?.action == Intent.ACTION_VIEW && intent.data == file?.uri) activity.finish() else file = null
     }
@@ -125,18 +111,24 @@ fun App(launchUri: Uri?) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
         return
     }
+    RecoveryPrompt { restored = it }
+    val recovering = restored
+    val recoveryEditor = recovering?.let { editorOf(it.ext) }
+    if (recovering != null && recoveryEditor != null) return recoveryEditor.screen(recovering, true) { restored = null }
     AnimatedContent(
         targetState = file,
         contentKey = { it?.uri },
         transitionSpec = {
-            if (targetState != null) (slideInHorizontally { it / 5 } + fadeIn()) togetherWith fadeOut()
-            else fadeIn() togetherWith (slideOutHorizontally { it / 5 } + fadeOut())
+            if (targetState != null) (scaleIn(tween(260), initialScale = 0.96f) + fadeIn(tween(200))) togetherWith fadeOut(tween(120))
+            else fadeIn(tween(200)) togetherWith (scaleOut(tween(220), targetScale = 0.96f) + fadeOut(tween(160)))
         },
         label = "screen",
     ) { current ->
         if (current == null) HomeScreen(
             recents = recents,
             snackbar = snackbar,
+            themeMode = themeMode,
+            onThemeChange = onThemeChange,
             onPick = { scope.launch { openUri(it) } },
             onOpen = { openRecent(it) },
             onRemove = { recents = store.remove(it) },

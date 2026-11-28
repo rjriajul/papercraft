@@ -5,7 +5,7 @@ use crate::text::decode_text;
 /// European Excel saves CSV with semicolons.
 #[uniffi::export]
 pub fn parse_csv(bytes: Vec<u8>) -> Vec<Vec<String>> {
-    // ponytail: whole table crosses the FFI at once; page it if 1M-row files show up.
+    // Limit: the whole table crosses the FFI at once; page it if 1M-row files show up.
     let text = decode_text(bytes);
     let first_line = text.lines().next().unwrap_or("");
     // max_by_key keeps the LAST max, so ties (incl. 0/0/0) fall back to comma.
