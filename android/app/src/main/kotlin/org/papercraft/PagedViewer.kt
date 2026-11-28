@@ -50,14 +50,18 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,6 +83,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -94,6 +100,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -143,6 +151,8 @@ fun PagedViewer(
     onStatus: (String) -> Unit,
     onFirstPage: (Bitmap) -> Unit,
     find: FindState,
+    goTo: Boolean = false,
+    onGoToClose: () -> Unit = {},
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenWidth = maxWidth
@@ -346,6 +356,9 @@ fun PagedViewer(
 
         textSheet?.let { index -> PageTextSheet(doc, index) { textSheet = null } }
 
+        // Word pages appear as they're drawn, so until the end is known only the pages found so far can be picked.
+        if (goTo) GoToPageDialog(lastPage ?: shown, onGoToClose) { n -> scope.launch { list.animateScrollToItem(n - 1) } }
+
         if (pagesSheet) {
             ModalBottomSheet({ pagesSheet = false }) {
                 LazyVerticalGrid(
@@ -404,6 +417,38 @@ private fun PageLinks(links: List<PageLink>, onLongPress: () -> Unit, onOpen: (P
                 .semantics { contentDescription = link.page?.let { "Link to page ${it + 1}" } ?: "Link: ${link.uri.orEmpty().take(80)}" },
         )
     }
+}
+
+/** The page number typed in [text] when it's a page from 1 to [max], else null. */
+internal fun pageNumber(text: String, max: Int): Int? = text.trim().toIntOrNull()?.takeIf { it in 1..max }
+
+/** Asks for a page number from 1 to [max] and hands it to [onGo]. */
+@Composable
+private fun GoToPageDialog(max: Int, onClose: () -> Unit, onGo: (Int) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val page = pageNumber(text, max)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val go = { page?.let { onClose(); onGo(it) }; Unit }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Go to page") },
+        text = {
+            OutlinedTextField(
+                text, { text = it.filter(Char::isDigit).take(6) },
+                Modifier.focusRequester(focus),
+                label = { Text("Page (1–$max)") },
+                singleLine = true,
+                isError = text.isNotEmpty() && page == null,
+                // Says why Go is off, in words TalkBack reads too, not only in red.
+                supportingText = if (text.isNotEmpty() && page == null) { { Text("Pick a page from 1 to $max") } } else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { go() }),
+            )
+        },
+        confirmButton = { TextButton(go, enabled = page != null) { Text("Go") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
 }
 
 /** Page [index]'s text, ready to select or copy whole. */

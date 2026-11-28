@@ -1,5 +1,6 @@
 package org.papercraft
 
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -89,6 +90,7 @@ fun ViewerScreen(file: DocFile, onBack: () -> Unit) {
     var status by remember { mutableStateOf<String?>(null) }
     var chrome by rememberSaveable { mutableStateOf(true) }
     val find = remember { FindState() }
+    var goTo by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val saveThumb: (Bitmap) -> Unit = { bmp -> scope.launch(Dispatchers.IO) { runCatching { Thumbnails.save(context, file.uri, bmp) } } }
     BackHandler(onBack = onBack)
@@ -122,11 +124,11 @@ fun ViewerScreen(file: DocFile, onBack: () -> Unit) {
                 Viewer.Office -> if (categoryOf(file.ext) == Category.Sheets) {
                     Loaded(file, { SheetGridBook.open(this, file) }, release = SheetGridBook::close) { SheetGrid(it, barSpace, chrome || find.open, toggle, saveThumb, find) }
                 } else Loaded<Pages>(file, { OfficePages.open(this, file) }, release = Pages::closeLater) {
-                    PagedViewer(it, barSpace, chrome, toggle, { s -> status = s }, saveThumb, find)
+                    PagedViewer(it, barSpace, chrome, toggle, { s -> status = s }, saveThumb, find, goTo) { goTo = false }
                 }
                 Viewer.Pdf -> PdfUnlock(file) { password, attempt, locked ->
                     Loaded<Pages>(file, { PdfDoc.open(this, file.uri, password) }, release = Pages::closeLater, key = attempt, locked = locked) {
-                        PagedViewer(it, barSpace, chrome, toggle, { s -> status = s }, saveThumb, find)
+                        PagedViewer(it, barSpace, chrome, toggle, { s -> status = s }, saveThumb, find, goTo) { goTo = false }
                     }
                 }
                 else -> error("not a full-screen viewer")
@@ -137,7 +139,8 @@ fun ViewerScreen(file: DocFile, onBack: () -> Unit) {
                 exit = slideOutVertically(tween(200)) { -it } + fadeOut(tween(150)),
             ) {
                 if (find.open) FindBar(find, WindowInsets.statusBarsIgnoringVisibility)
-                else ViewerTopBar(file, status, onBack, scroll = null, windowInsets = WindowInsets.statusBarsIgnoringVisibility, onFind = if (viewer == Viewer.Office || viewer == Viewer.Pdf) find::show else null, onEdit = editor?.let { { editing = true } })
+                else ViewerTopBar(file, status, onBack, scroll = null, windowInsets = WindowInsets.statusBarsIgnoringVisibility, onFind = if (viewer == Viewer.Office || viewer == Viewer.Pdf) find::show else null, onEdit = editor?.let { { editing = true } },
+                    onGoTo = if (viewer == Viewer.Pdf || (viewer == Viewer.Office && categoryOf(file.ext) != Category.Sheets)) { { goTo = true } } else null)
             }
         }
     } else {
@@ -181,7 +184,7 @@ private fun SystemBarsVisible(visible: Boolean) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ViewerTopBar(file: DocFile, status: String?, onBack: () -> Unit, scroll: TopAppBarScrollBehavior?, windowInsets: WindowInsets, onFind: (() -> Unit)?, onEdit: (() -> Unit)? = null) {
+private fun ViewerTopBar(file: DocFile, status: String?, onBack: () -> Unit, scroll: TopAppBarScrollBehavior?, windowInsets: WindowInsets, onFind: (() -> Unit)?, onEdit: (() -> Unit)? = null, onGoTo: (() -> Unit)? = null) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     TopAppBar(
@@ -202,6 +205,7 @@ private fun ViewerTopBar(file: DocFile, status: String?, onBack: () -> Unit, scr
             Box {
                 IconButton({ menu = true }) { Icon(painterResource(R.drawable.ic_more), "More options") }
                 DropdownMenu(menu, { menu = false }) {
+                    onGoTo?.let { DropdownMenuItem(text = { Text("Go to page") }, onClick = { menu = false; it() }) }
                     DropdownMenuItem(text = { Text("Open with another app") }, onClick = { menu = false; openElsewhere(context, file.uri) })
                 }
             }
@@ -220,6 +224,8 @@ private fun share(context: Context, uri: Uri) {
         .setType(context.contentResolver.getType(uri) ?: "*/*")
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    // The clip passes the read grant to the share sheet too, so it can show the file's name and preview, not "msf:66".
+    send.clipData = ClipData.newRawUri(null, uri)
     runCatching { context.startActivity(Intent.createChooser(send, null)) }
 }
 
