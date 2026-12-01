@@ -99,7 +99,7 @@ fun ViewerScreen(file: DocFile, onBack: () -> Unit, onOpen: (Uri) -> Unit) {
 
     if (viewer?.fullScreen == true) {
         // The bars float over the content, so hiding them never moves it.
-        SystemBarsVisible(chrome || find.open)
+        SystemBarsVisible(chrome || find.open || tool != null)
         val hideOnScroll = remember {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -135,8 +135,7 @@ fun ViewerScreen(file: DocFile, onBack: () -> Unit, onOpen: (Uri) -> Unit) {
                         // A tool covers the viewer, which stays underneath so closing the tool keeps the reading place.
                         val open = tool
                         if (open != null && it is PdfDoc) {
-                            SystemBarsVisible(true)
-                            val close = { tool = null }
+                            val close = { tool = null; chrome = true }
                             val saved = { uri: Uri -> tool = null; onOpen(uri) }
                             when (open) {
                                 PdfTool.Pages -> PdfPagesScreen(it, file, close, saved)
