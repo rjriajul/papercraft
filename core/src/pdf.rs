@@ -50,13 +50,16 @@ pub struct PdfLink {
 #[derive(uniffi::Object)]
 pub struct PdfFile {
     /// Key of the document in the engine thread's table.
-    id: u64,
+    pub(crate) id: u64,
     sizes: Vec<PdfPageSize>,
+    /// What opened it, so [`PdfFile::edit_copy`] can open a copy.
+    password: Option<String>,
 }
 
-struct Engine<'a> {
-    pdfium: &'a Pdfium,
-    docs: HashMap<u64, PdfDocument<'a>>,
+/// The engine thread's state. The PDF tools (`pdf_*.rs`) reach it through [`ask`].
+pub(crate) struct Engine<'a> {
+    pub(crate) pdfium: &'a Pdfium,
+    pub(crate) docs: HashMap<u64, PdfDocument<'a>>,
 }
 
 type Job = Box<dyn for<'a> FnOnce(&mut Engine<'a>) + Send>;
@@ -71,11 +74,11 @@ const MAX_PIXELS: f64 = 16e6;
 const ENGINE_STACK: usize = 8 * 1024 * 1024;
 
 // PDFium's errors are internal names like "PdfiumLibraryInternalError(FormatError)", useless to a reader.
-fn bad(_: PdfiumError) -> CoreError {
+pub(crate) fn bad(_: PdfiumError) -> CoreError {
     CoreError::BadFile("This PDF is damaged, or it isn't really a PDF.".into())
 }
 
-fn engine_stopped() -> CoreError {
+pub(crate) fn engine_stopped() -> CoreError {
     CoreError::BadFile("Papercraft stopped reading this PDF because it hit something it can't handle.".into())
 }
 
@@ -104,7 +107,7 @@ fn start() -> Result<Sender<Job>, String> {
 }
 
 /// Runs `f` on the engine thread and waits for its answer.
-fn ask<T: Send + 'static>(
+pub(crate) fn ask<T: Send + 'static>(
     f: impl for<'a> FnOnce(&mut Engine<'a>) -> Result<T, CoreError> + Send + 'static,
 ) -> Result<T, CoreError> {
     let jobs = ENGINE.as_ref().map_err(|e| CoreError::BadFile(e.clone()))?;
@@ -144,6 +147,22 @@ impl PdfFile {
         ask(move |engine| f(engine.docs.get(&id).ok_or_else(engine_stopped)?))
     }
 
+    /// A copy of this file, changed by `f`, as the bytes of a new PDF. The open file never changes, so the viewer
+    /// keeps showing it and a tool that gives up leaves nothing behind. The copy keeps everything the file has:
+    /// forms, bookmarks, links and its password.
+    pub(crate) fn edit_copy(
+        &self,
+        f: impl for<'a> FnOnce(&mut PdfDocument<'a>) -> Result<(), CoreError> + Send + 'static,
+    ) -> Result<Vec<u8>, CoreError> {
+        let (id, password) = (self.id, self.password.clone());
+        ask(move |engine| {
+            let bytes = engine.docs.get(&id).ok_or_else(engine_stopped)?.save_to_bytes().map_err(bad)?;
+            let mut copy = engine.pdfium.load_pdf_from_byte_vec(bytes, password.as_deref()).map_err(bad)?;
+            f(&mut copy)?;
+            copy.save_to_bytes().map_err(bad)
+        })
+    }
+
     fn page<'a>(index: u32, doc: &PdfDocument<'a>) -> Result<PdfPage<'a>, CoreError> {
         doc.pages().get(index as PdfPageIndex).map_err(bad)
     }
@@ -157,6 +176,7 @@ impl PdfFile {
     #[uniffi::constructor]
     pub fn open(bytes: Vec<u8>, password: Option<String>) -> Result<Arc<Self>, CoreError> {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let pw = password.clone();
         let sizes = ask(move |engine| {
             let doc = engine.pdfium.load_pdf_from_byte_vec(bytes, password.as_deref()).map_err(|e| match e {
                 PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => match password {
@@ -174,7 +194,7 @@ impl PdfFile {
             engine.docs.insert(id, doc);
             Ok(sizes)
         })?;
-        Ok(Arc::new(Self { id, sizes }))
+        Ok(Arc::new(Self { id, sizes, password: pw }))
     }
 
     pub fn page_count(&self) -> u32 {
@@ -389,6 +409,20 @@ mod tests {
         assert!(go.area.top > a.bottom, "the page link sits below the web link");
         assert!(pdf.page_links(1).unwrap().is_empty());
         assert!(pdf.page_links(2).unwrap().is_empty());
+    }
+
+    #[test]
+    fn edit_copy_changes_a_copy_and_keeps_the_password() {
+        let pdf = PdfFile::open(fixture("tracemonkey.pdf"), None).unwrap();
+        let bytes = pdf.edit_copy(|doc| doc.pages().first().and_then(|p| p.delete()).map_err(super::bad)).unwrap();
+        assert_eq!(PdfFile::open(bytes, None).unwrap().page_count(), 13);
+        assert_eq!(pdf.page_count(), 14, "the open file is untouched");
+        assert!(pdf.page_text(0).unwrap().unwrap().contains("Trace-based"));
+
+        let locked = PdfFile::open(fixture("issue6010_1.pdf"), Some("abc".into())).unwrap();
+        let bytes = locked.edit_copy(|_| Ok(())).unwrap();
+        assert!(matches!(PdfFile::open(bytes.clone(), None), Err(CoreError::PasswordRequired)));
+        assert_eq!(PdfFile::open(bytes, Some("abc".into())).unwrap().page_count(), 1);
     }
 
     #[test]

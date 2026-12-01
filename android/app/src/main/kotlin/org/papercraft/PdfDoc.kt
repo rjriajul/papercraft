@@ -16,7 +16,7 @@ class PasswordProtectedException(val wrongPassword: Boolean) :
     Exception(if (wrongPassword) "That password doesn't open this PDF." else "This PDF is password-protected.")
 
 /** A PDF drawn by PDFium in the Rust core, the same on every Android version. The core runs one PDFium call at a time. */
-class PdfDoc private constructor(private val file: PdfFile) : Pages {
+class PdfDoc private constructor(internal val file: PdfFile) : Pages {
     override val pageCount = file.pageCount().toInt()
 
     // Every page's shape is known from opening, so pages not drawn yet already take their real height.

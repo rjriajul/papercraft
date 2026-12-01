@@ -4,6 +4,7 @@ import android.net.Uri
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -97,6 +98,7 @@ fun HomeScreen(
     themeMode: ThemeMode,
     onThemeChange: (ThemeMode) -> Unit,
     onPick: (Uri) -> Unit,
+    onMade: (Uri) -> Unit,
     onOpen: (DocFile) -> Unit,
     onRemove: (DocFile) -> Unit,
 ) {
@@ -107,6 +109,11 @@ fun HomeScreen(
     val search = rememberTextFieldState()
     var asGrid by rememberSaveable { mutableStateOf(settings.recentsAsGrid) }
     var showSettings by remember { mutableStateOf(false) }
+    var tools by remember { mutableStateOf(false) }
+    var merging by remember { mutableStateOf<List<Uri>?>(null) }
+    var photos by remember { mutableStateOf<List<Uri>?>(null) }
+    val pickPdfs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) merging = it }
+    val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) photos = it }
     val counts = remember(recents) { recents.groupingBy { categoryOf(it.ext) }.eachCount() }
     val query = search.text.toString().trim()
     val shown = remember(recents, filter, query) {
@@ -133,6 +140,16 @@ fun HomeScreen(
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Papercraft", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Box {
+                    IconButton({ tools = true }) { Icon(painterResource(R.drawable.ic_pages), "PDF tools") }
+                    DropdownMenu(tools, { tools = false }) {
+                        DropdownMenuItem(text = { Text("Merge PDFs") }, onClick = { tools = false; pickPdfs.launch(arrayOf("application/pdf")) })
+                        DropdownMenuItem(text = { Text("Photos to PDF") }, onClick = {
+                            tools = false
+                            pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        })
+                    }
+                }
                 IconButton({ showSettings = true }) { Icon(painterResource(R.drawable.ic_tune), "Settings") }
             }
             if (recents.isNotEmpty()) SearchField(search, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp))
@@ -185,6 +202,8 @@ fun HomeScreen(
         }
     }
     if (showSettings) SettingsSheet(themeMode, onThemeChange) { showSettings = false }
+    merging?.let { MergePdfs(it) { made -> merging = null; made?.let(onMade) } }
+    photos?.let { PhotosToPdf(it) { made -> photos = null; made?.let(onMade) } }
 }
 
 @Composable

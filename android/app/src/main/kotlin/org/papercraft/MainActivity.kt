@@ -141,9 +141,10 @@ fun App(launchUri: Uri?, themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Uni
             themeMode = themeMode,
             onThemeChange = onThemeChange,
             onPick = { scope.launch { openUri(it) } },
+            onMade = { scope.launch { openUri(it) } },
             onOpen = { openRecent(it) },
             onRemove = { recents = store.remove(it) },
         )
-        else ViewerScreen(current, onBack = ::back)
+        else ViewerScreen(current, onBack = ::back, onOpen = { scope.launch { openUri(it) } })
     }
 }
