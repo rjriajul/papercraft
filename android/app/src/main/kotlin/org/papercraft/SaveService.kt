@@ -36,7 +36,6 @@ sealed class SaveException(message: String, cause: Throwable? = null) : Exceptio
     class Incomplete(val expected: Long, val actual: Long) :
         SaveException("The file didn't save completely ($actual of $expected bytes).")
 
-    /** Writing failed. */
     class WriteFailed(cause: Throwable) : SaveException("The file couldn't be saved.", cause)
 }
 
@@ -146,9 +145,9 @@ class SaveService(private val context: Context) {
     }
 
     /**
-     * True when the file still holds exactly what this app last saved to it. On the emulator's Downloads
-     * provider the last-modified time read right after our own save later changed with nobody else
-     * touching the file, which looked like an outside change on the next save.
+     * True when the file still holds exactly what this app last saved to it. On the Downloads provider the
+     * last-modified time read right after our own save can later change with nobody else touching the file,
+     * which would look like an outside change on the next save.
      */
     private fun stillOurs(uri: Uri): Boolean {
         val mine = written[uri] ?: return false
@@ -168,7 +167,7 @@ class SaveService(private val context: Context) {
     /** Writes and verifies; returns the stamp after writing. */
     private fun write(uri: Uri, bytes: ByteArray): FileStamp {
         // The written file's own size. The provider's size and last-modified columns can lag behind a write
-        // (MediaStore updates them after its rescan), which reported every save as incomplete.
+        // (MediaStore updates them after its rescan).
         val fdSize = try {
             open(uri).use { out ->
                 out.write(bytes)

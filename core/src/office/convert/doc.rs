@@ -28,7 +28,6 @@ pub(super) fn to_docx(bytes: Vec<u8>) -> Result<Vec<u8>, CoreError> {
     write_model(&ir, DocumentFormat::Docx)
 }
 
-/// Twips to EMU.
 const EMU_PER_TWIP: i64 = 635;
 /// `sprmCPicLocation`: where a picture character's `PICF` sits in the `Data` stream.
 const SPRM_PIC_LOCATION: u16 = 0x6A03;

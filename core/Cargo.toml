@@ -1,3 +1,6 @@
+[workspace]
+members = ["uniffi-bindgen"]
+
 [package]
 name = "papercraft-core"
 version = "0.1.0"
@@ -7,14 +10,6 @@ license = "Apache-2.0"
 [lib]
 name = "papercraft_core"
 crate-type = ["cdylib", "lib"]
-
-[[bin]]
-name = "uniffi-bindgen"
-path = "src/bin/uniffi-bindgen.rs"
-required-features = ["cli"]
-
-[features]
-cli = ["uniffi/cli"] # only the bindings generator needs this; keeps the Android build lean
 
 [dependencies]
 uniffi = "0.33"

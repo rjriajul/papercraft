@@ -195,7 +195,7 @@ fun PagedViewer(
         val screenPx = with(density) { screenWidth.roundToPx() }
         val listTop = with(density) { (padding.calculateTopPadding() + 12.dp).toPx() }
         // Pending scroll of the zoom steps since the last layout. Scrolling before the wider content is laid out
-        // clamps to the old width, which pinned the left edge instead of the point under the fingers.
+        // clamps to the old width, which pins the left edge instead of the point under the fingers.
         var anchor by remember { mutableStateOf<ZoomAnchor?>(null) }
         LaunchedEffect(screenPx) {
             snapshotFlow { anchor to hScroll.maxValue }.collect { (a, max) ->
@@ -480,7 +480,6 @@ private fun PageTextSheet(doc: Pages, index: Int, onClose: () -> Unit) {
                     "This page has no text to copy. It may be a scanned picture.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                // Press and hold to pick part of it.
                 else -> SelectionContainer(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(text.orEmpty(), style = MaterialTheme.typography.bodyMedium)

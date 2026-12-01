@@ -84,9 +84,8 @@ fun Context.describe(uri: Uri): DocFile {
     val n = m?.name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Untitled"
     val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
     val ext = extOf(n, mime, MimeTypeMap.getSingleton().getExtensionFromMimeType(mime))
-    // The write grant decides. Document flags are only hints: on this emulator the Downloads picker granted
-    // write while the app still saw the file as read-only, and a provider that truly refuses makes the save
-    // fail with SaveException.ReadOnly.
+    // The write grant decides. Document flags are only hints: the Downloads picker can grant write while the
+    // file still reads as read-only, and a provider that truly refuses makes the save fail with SaveException.ReadOnly.
     val writable = checkCallingOrSelfUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
     return DocFile(uri, n, ext, m?.size ?: -1, System.currentTimeMillis(), m?.modified ?: -1, writable)
 }

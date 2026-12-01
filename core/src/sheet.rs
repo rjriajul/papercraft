@@ -1790,8 +1790,8 @@ mod tests {
         assert_eq!(doc.book.read().unwrap().string_reads, 1);
     }
 
-    /// Before/after open timings on a generated workbook shaped like the slow spike files (many
-    /// cells and merged ranges, a large picture), written past the test harness so CI logs show them.
+    /// Before/after open timings on a generated workbook (many cells and merged ranges, a large
+    /// picture), written past the test harness so CI logs show them.
     #[test]
     fn view_path_times_against_the_editing_workbook() {
         let rows = 10_000;

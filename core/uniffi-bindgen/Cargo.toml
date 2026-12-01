@@ -1,0 +1,9 @@
+# The bindings generator lives in its own crate so it never rebuilds when the core changes.
+[package]
+name = "uniffi-bindgen"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+uniffi = { version = "0.33", features = ["cli"] }

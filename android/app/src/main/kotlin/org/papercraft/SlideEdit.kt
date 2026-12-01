@@ -204,7 +204,6 @@ private fun SlideEditing(edit: EditScope<SlideDoc>) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        // The slide, as large as fits.
         Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
             if (slide == null) {
                 Text("This presentation has no slides.", color = MaterialTheme.colorScheme.onSurfaceVariant)

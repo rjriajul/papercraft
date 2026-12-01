@@ -493,7 +493,6 @@ private fun SheetEditing(edit: EditScope<SheetDocEdit>) {
                             Tab(
                                 selected = index == sheet,
                                 enabled = !stale,
-                                // Tapping the open sheet's tab opens its menu.
                                 onClick = { if (index == sheet) menuOpen = true else goToSheet(index) },
                                 text = { Text(names[index], maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             )
@@ -644,7 +643,7 @@ private class CellField {
     fun load(owner: Triple<Int, Int, Int>, input: String) {
         if (owner != this.owner) {
             this.owner = owner
-            // Selected, as in other spreadsheets: typing replaces the value (1000, then 1500, was 10001500), a tap edits it.
+            // Selected, as in other spreadsheets: typing replaces the value, a tap edits it.
             value = TextFieldValue(input, TextRange(0, input.length))
             sent = input
         } else if (value.text == sent) {

@@ -165,7 +165,6 @@ fn emu(master: i64) -> i64 {
     master * 3175 / 2
 }
 
-/// The streams a deck is read from.
 struct Streams {
     document: Vec<u8>,
     current_user: Vec<u8>,

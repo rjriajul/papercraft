@@ -169,7 +169,7 @@ private class WordSession(val edit: EditScope<WordDoc>, val scope: CoroutineScop
 
     /**
      * The field text an Enter was read from. After the split the keyboard can send that old text once more, now
-     * against the next paragraph, which read as typing it all in again and copied the first half there.
+     * against the next paragraph, which would read as typing it all in again and copy the first half there.
      */
     private var splitFrom: String? = null
 

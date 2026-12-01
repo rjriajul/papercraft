@@ -25,14 +25,14 @@ android {
     buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
 }
 
-/** Runs `cargo <cargoArgs>` in core/. Cargo tracks its own changes, so this always runs. */
+/** Runs `cargo <cargoArgs>` in core/. Gradle skips it while [sources] and the output are unchanged. */
 abstract class Cargo : DefaultTask() {
     @get:Input abstract val cargoArgs: ListProperty<String>
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
     @get:Internal abstract val coreDir: DirectoryProperty
     @get:Internal abstract val ndkDir: DirectoryProperty
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
     @get:Inject abstract val exec: ExecOperations
-    init { outputs.upToDateWhen { false } }
 
     @TaskAction fun run() {
         exec.exec {
@@ -43,31 +43,48 @@ abstract class Cargo : DefaultTask() {
     }
 }
 
+val core = rootProject.layout.projectDirectory.dir("../core")
 val rustLibs = layout.buildDirectory.dir("rust/jniLibs")
 val rustBindings = layout.buildDirectory.dir("rust/kotlin")
 tasks.withType<Cargo>().configureEach {
-    coreDir.set(rootProject.layout.projectDirectory.dir("../core"))
+    coreDir.set(core)
     ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
 }
 
+// Fast local builds: `./gradlew installDebug -Pabi=x86_64` builds only that ABI (comma list), without LTO and
+// with incremental compiling. Android Studio's Run button does the same for the device it installs on.
+// CI and release builds get every ABI, fully optimized.
+val rustTarget = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android")
+val fastAbis = providers.gradleProperty("abi").orNull?.split(',')
+    ?: providers.gradleProperty("android.injected.build.abi").orNull?.split(',')
+        ?.filter { it in rustTarget }?.take(1)?.ifEmpty { null }
+val abis = fastAbis ?: listOf("arm64-v8a", "x86_64")
+
 val buildRust = tasks.register<Cargo>("buildRust") {
+    sources.from(core.dir("src"), core.file("Cargo.toml"), core.file("Cargo.lock"))
     outputDir.set(rustLibs)
-    cargoArgs.set(listOf(
-        "ndk", "-t", "arm64-v8a", "-t", "x86_64", "--platform", "26",
-        "-o", rustLibs.get().asFile.path, "build", "--release",
-    ))
+    cargoArgs.set(
+        listOf("ndk") + abis.flatMap { listOf("-t", it) } + listOf("--platform", "26",
+            "-o", rustLibs.get().asFile.path, "build", "--release") +
+            (if (fastAbis == null) emptyList() else listOf(
+                "--config", "profile.release.lto=false", "--config", "profile.release.codegen-units=16",
+                "--config", "profile.release.incremental=true",
+            ))
+    )
+    val libs = rustLibs.get().asFile
+    // Clear libs left from an earlier build with other ABIs, so the APK never ships a stale one.
+    doFirst { libs.deleteRecursively() }
     // cargo-ndk copies every .so the build makes (some engine crates are cdylibs too); the app loads only ours.
-    doLast {
-        rustLibs.get().asFile.walk().filter { it.isFile && it.name != "libpapercraft_core.so" }.forEach { it.delete() }
-    }
+    doLast { libs.walk().filter { it.isFile && it.name != "libpapercraft_core.so" }.forEach { it.delete() } }
 }
 
 val rustKotlinBindings = tasks.register<Cargo>("rustKotlinBindings") {
     dependsOn(buildRust)
+    val library = "target/${rustTarget.getValue(abis.first())}/release/libpapercraft_core.so"
+    sources.from(core.file(library), core.file("uniffi.toml"))
     outputDir.set(rustBindings)
     cargoArgs.set(listOf(
-        "run", "-q", "--features", "cli", "--bin", "uniffi-bindgen", "--", "generate",
-        "--library", "target/aarch64-linux-android/release/libpapercraft_core.so",
+        "run", "-q", "-p", "uniffi-bindgen", "--", "generate", "--library", library,
         "--language", "kotlin", "--no-format", "--out-dir", rustBindings.get().asFile.path,
     ))
 }
@@ -111,7 +128,7 @@ val pdfiumLibs = tasks.register<PdfiumLibs>("pdfiumLibs") {
     archives.set(mapOf(
         "arm64-v8a" to "pdfium-android-arm64.tgz 0495e57163429937caaee1bdd9b07924a7098dbd51d1b97645d124e349f097b4",
         "x86_64" to "pdfium-android-x64.tgz bd68707f29f2316c20f9d5c793b8731796a4a65408ac4d3c30bc606390354e41",
-    ))
+    ).filterKeys { it in abis })
     outputDir.set(layout.buildDirectory.dir("pdfium/jniLibs"))
 }
 
