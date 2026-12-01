@@ -44,13 +44,13 @@ fun PdfUnlock(
 }
 
 @Composable
-private fun PasswordDialog(wrong: Boolean, onOpen: (String) -> Unit, onCancel: () -> Unit) {
+internal fun PasswordDialog(wrong: Boolean, onOpen: (String) -> Unit, onCancel: () -> Unit, title: String = "Password needed") {
     var typed by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(false) }
     val open = { if (typed.isNotEmpty()) onOpen(typed) }
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text("Password needed") },
+        title = { Text(title) },
         text = {
             OutlinedTextField(
                 typed, { typed = it },
