@@ -167,6 +167,12 @@ private class WordSession(val edit: EditScope<WordDoc>, val scope: CoroutineScop
     /** Counts calls that change the text; a read started before the latest one is stale and dropped. */
     private var sent = 0
 
+    /**
+     * The field text an Enter was read from. After the split the keyboard can send that old text once more, now
+     * against the next paragraph, which read as typing it all in again and copied the first half there.
+     */
+    private var splitFrom: String? = null
+
     val active: WordPara? get() = index?.let { model?.paragraphs?.get(it) }
 
     suspend fun load() {
@@ -230,13 +236,21 @@ private class WordSession(val edit: EditScope<WordDoc>, val scope: CoroutineScop
 
     fun type(new: TextFieldValue) {
         if (busy || index == null) return
-        val change = fieldChange(value.text, new.text, new.selection.end) ?: run { value = new; return }
+        if (new.text == splitFrom) return
+        splitFrom = null
+        val typed = fieldChange(value.text, new.text, new.selection.end) ?: run { value = new; return }
+        val change = typed.copy(text = wordEngineText(typed.text))
         if (change.cuts(locks)) return edit.message(LOCKED)
         val split = splitAtNewlines(change)
         if (split == null) {
-            accept(change)
-            value = new
+            if (change == typed) {
+                accept(change)
+                value = new
+            } else {
+                put(change) // the field shows what the engine keeps
+            }
         } else {
+            splitFrom = new.text
             enter(split.first, split.second)
         }
     }

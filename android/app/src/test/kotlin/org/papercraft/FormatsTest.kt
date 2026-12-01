@@ -25,6 +25,19 @@ class FormatsTest {
     @Test fun homeHintNamesTheNewFormats() {
         for (noun in listOf("RTF document", "dBASE table", "DIF file", "print file")) assertTrue(noun, noun in openableHint)
         assertTrue(openableHint.startsWith("a document, "))
-        assertTrue(openableHint.endsWith(" or saved web page"))
+        assertTrue(openableHint.endsWith(", saved web page or email"))
+    }
+
+    @Test fun typeComesFromTheNameThenTheMimeType() {
+        assertEquals("docx", extOf("Report.DOCX", "application/octet-stream", null))
+        // A dot in the name is not an extension unless we know it.
+        assertEquals("pdf", extOf("Invoice v1.2", "application/pdf", "pdf"))
+        assertEquals("docx", extOf("Mr. Smith CV", "application/x", "docx"))
+        // Text we have no viewer for still opens as text.
+        assertEquals("txt", extOf("app.log", "text/plain", "txt"))
+        assertEquals("txt", extOf("notes.md", "text/markdown", "md"))
+        assertEquals("eml", extOf("mail.eml", "message/rfc822", "eml"))
+        assertEquals("2", extOf("Invoice v1.2", null, null))
+        assertEquals("", extOf("README", null, null))
     }
 }

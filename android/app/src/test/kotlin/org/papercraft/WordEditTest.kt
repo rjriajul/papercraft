@@ -105,6 +105,14 @@ class WordEditTest {
         assertNull(splitAtNewlines(FieldChange(0, 0, "abc")))
     }
 
+    @Test fun pastedTextReadsAsTheEngineKeepsIt() {
+        assertEquals("ab\ncd\nefg\t\u000C", wordEngineText("ab\r\ncd\ref\u0007\uFFFCg\t\u000C"))
+        // Windows line ends split where the lines end, counting no "\r".
+        val (typed, cuts) = splitAtNewlines(FieldChange(0, 0, wordEngineText("ab\r\ncd\r\nef")))!!
+        assertEquals(FieldChange(0, 0, "abcdef"), typed)
+        assertEquals(listOf(2, 4), cuts)
+    }
+
     @Test fun enterAfterAnExistingLineBreakSplitsAfterIt() {
         // The field shows line breaks as "\n" too; the caret tells the old one from the new one.
         assertEquals(listOf(1), splitAtNewlines(fieldChange("x\ny", "x\n\ny", 2)!!)!!.second)
@@ -147,6 +155,26 @@ class WordEditTest {
         assertNull(selectionLook(spans, 8, 12).sizePt)
         assertEquals(false, selectionLook(spans, 0, 6).bold)
         assertEquals(WordLook(null, null, null, null, null, null, null), selectionLook(emptyList(), 0, 0))
+    }
+
+    @Test fun lockedRunsDontMakeTheSelectionStyleMixed() {
+        // Bolding "Visit link today" leaves the link as it was; Bold must still read as on, so it can turn off.
+        val spans = wordModel(
+            listOf(DocBlock.Paragraph(para(0, run("Visit ", bold = true), run("link", editable = false), run(" today", bold = true)))),
+        ).paragraphs.getValue(0).spans
+        assertEquals(true, selectionLook(spans, 0, 16).bold)
+        assertNull(selectionLook(spans, 6, 10).bold)
+    }
+
+    @Test fun touchingLockedRunsMakeOneLock() {
+        // A link stored as two runs, then an editable run, then another lock.
+        val p = wordModel(
+            listOf(DocBlock.Paragraph(para(0, run("a"), run("li", editable = false), run("nk", editable = false), run("b"), run("c", editable = false)))),
+        ).paragraphs.getValue(0)
+        assertEquals(listOf(WordLock(1, 5), WordLock(6, 7)), p.locks)
+        // Between the link's two runs is inside the link.
+        assertTrue(FieldChange(3, 3, "x").cuts(p.locks))
+        assertEquals(0 to 5, outsideLocks(0, 3, p.locks))
     }
 
     // ---- Block list -> display model ----

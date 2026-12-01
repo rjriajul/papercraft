@@ -3,6 +3,7 @@ use crate::text::decode_text;
 /// Read a print-to-file report (Lotus 1-2-3 / Excel .prn, space-aligned columns) as text lines, laid out the way
 /// the printer would: tabs expand to 8 columns, a bare carriage return or backspace overprints the line
 /// (old bold and underline), a form feed becomes a blank line between pages, trailing spaces go.
+/// A file with no line feed at all has classic Mac line ends, so there a carriage return ends the line.
 /// Columns line up only in a monospace font.
 // Limit: printer escape sequences (ESC codes) drop only the ESC byte, so their argument letters show; strip them per printer language if such files show up.
 #[uniffi::export]
@@ -11,6 +12,7 @@ pub fn parse_prn(bytes: Vec<u8>) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line: Vec<char> = Vec::new();
     let mut col = 0usize;
+    let cr_lines = !text.contains('\n');
     let mut chars = text.chars().peekable();
     let mut end_line = |line: &mut Vec<char>, col: &mut usize| {
         let len = line.iter().rposition(|c| *c != ' ').map_or(0, |p| p + 1);
@@ -21,6 +23,7 @@ pub fn parse_prn(bytes: Vec<u8>) -> Vec<String> {
     while let Some(c) = chars.next() {
         match c {
             '\n' => end_line(&mut line, &mut col),
+            '\r' if cr_lines => end_line(&mut line, &mut col),
             '\r' if chars.peek() == Some(&'\n') => {}
             '\r' => col = 0,
             '\u{8}' => col = col.saturating_sub(1),
@@ -77,5 +80,10 @@ mod tests {
     fn overprint_tabs_and_page_breaks() {
         let lines = parse_prn(b"Bold\rBold\r\na\tb\x0cnext\r\n__\x08\x08ok".to_vec());
         assert_eq!(lines, ["Bold", "a       b", "", "next", "ok"]);
+    }
+
+    #[test]
+    fn classic_mac_line_ends() {
+        assert_eq!(parse_prn(b"Name   Qty\rApples   3\r".to_vec()), ["Name   Qty", "Apples   3"]);
     }
 }

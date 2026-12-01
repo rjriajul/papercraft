@@ -50,8 +50,9 @@ fun WebViewer(page: WebPage) {
                         }
                     }
 
+                    // Only a tapped link opens another app; a page's own redirect (meta refresh) goes nowhere.
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                        if (request.hasGesture()) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
                         return true
                     }
                 }

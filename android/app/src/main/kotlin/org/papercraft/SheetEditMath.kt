@@ -30,18 +30,27 @@ internal data class SheetSelection(val row: Int, val col: Int, val range: GridRe
         return copy(range = coverMerges(block, merges), tabCol = null)
     }
 
+    /** The selection as a tap on its active cell makes it: a lone cell that anchors a merge grows to the whole merge. */
+    fun snapped(merges: GridMerges): SheetSelection = if (rowCount == 1 && colCount == 1) at(row, col, merges) else this
+
     /**
      * Where the active cell goes after Enter or Tab. A single cell moves to its neighbour (Enter after Tabs returns to the
      * column the Tabs started from); in a block the active cell walks through the block and wraps, and the block stays.
+     * Hidden rows ([hiddenRow]) and columns ([hiddenCol]) are stepped over, as in Excel.
      */
-    fun moved(move: SheetMove, merges: GridMerges): SheetSelection {
+    fun moved(
+        move: SheetMove,
+        merges: GridMerges,
+        hiddenRow: (Int) -> Boolean = { false },
+        hiddenCol: (Int) -> Boolean = { false },
+    ): SheetSelection {
         if (isSingle(merges)) {
             val a = active(merges)
             return when (move) {
-                SheetMove.Down -> at(min(a.lastRow + 1, SHEET_ROWS - 1), tabCol ?: col, merges)
-                SheetMove.Up -> at(max(a.firstRow - 1, 0), tabCol ?: col, merges)
-                SheetMove.Right -> at(row, min(a.lastCol + 1, SHEET_COLS - 1), merges).copy(tabCol = tabCol ?: col)
-                SheetMove.Left -> at(row, max(a.firstCol - 1, 0), merges).copy(tabCol = tabCol ?: col)
+                SheetMove.Down -> at(shown(a.lastRow + 1, 1, SHEET_ROWS, hiddenRow) ?: row, tabCol ?: col, merges)
+                SheetMove.Up -> at(shown(a.firstRow - 1, -1, SHEET_ROWS, hiddenRow) ?: row, tabCol ?: col, merges)
+                SheetMove.Right -> at(row, shown(a.lastCol + 1, 1, SHEET_COLS, hiddenCol) ?: col, merges).copy(tabCol = tabCol ?: col)
+                SheetMove.Left -> at(row, shown(a.firstCol - 1, -1, SHEET_COLS, hiddenCol) ?: col, merges).copy(tabCol = tabCol ?: col)
             }
         }
         var r = row
@@ -55,7 +64,9 @@ internal data class SheetSelection(val row: Int, val col: Int, val range: GridRe
                 SheetMove.Left -> if (--c < range.firstCol) { c = range.lastCol; if (--r < range.firstRow) r = range.lastRow }
             }
             val merge = merges.at(r, c)
-            if (merge == null || (merge.firstRow == r && merge.firstCol == c)) return SheetSelection(r, c, range)
+            if ((merge == null || (merge.firstRow == r && merge.firstCol == c)) && !hiddenRow(r) && !hiddenCol(c)) {
+                return SheetSelection(r, c, range)
+            }
         }
         return this
     }
@@ -70,6 +81,13 @@ internal data class SheetSelection(val row: Int, val col: Int, val range: GridRe
             return SheetSelection(merge.firstRow, merge.firstCol, merge)
         }
     }
+}
+
+/** The first track from [from] on, stepping by [step], that isn't [hidden]; null when none is left before an edge of 0 until [count]. */
+private fun shown(from: Int, step: Int, count: Int, hidden: (Int) -> Boolean): Int? {
+    var i = from
+    while (i in 0 until count && hidden(i)) i += step
+    return i.takeIf { it in 0 until count }
 }
 
 /** [block] grown until no merge sticks out of it. */

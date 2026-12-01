@@ -83,6 +83,34 @@ class SheetEditTest {
         assertEquals(1 to 3, onMerge.moved(SheetMove.Right, merged).let { it.row to it.col })
     }
 
+    @Test fun aLoneCellAnchoringAMergeSnapsToTheWholeMerge() {
+        // As the editor starts on A1, or lands on a cell after deleting rows, without the sheet's merges.
+        val lone = SheetSelection(1, 1, GridRect(1, 1, 1, 1))
+        assertEquals("B2:B2", selectionName(lone, merged))
+        val snapped = lone.snapped(merged)
+        assertEquals(GridRect(1, 1, 2, 2), snapped.range)
+        assertEquals("B2", selectionName(snapped, merged))
+        assertEquals(3 to 1, snapped.moved(SheetMove.Down, merged).let { it.row to it.col })
+        // Cells outside merges, and blocks, stay as they are.
+        assertEquals(cell(0, 0), cell(0, 0).snapped(merged))
+        val block = cell(0, 0).extendTo(3, 3, merged)
+        assertEquals(block, block.snapped(merged))
+    }
+
+    @Test fun movesStepOverHiddenRowsAndColumns() {
+        val hiddenRows = { row: Int -> row in 1..2 }
+        val hiddenCols = { col: Int -> col == 1 }
+        assertEquals(3 to 0, cell(0, 0).moved(SheetMove.Down, none, hiddenRows).let { it.row to it.col })
+        assertEquals(0 to 0, cell(3, 0).moved(SheetMove.Up, none, hiddenRows).let { it.row to it.col })
+        assertEquals(0 to 2, cell(0, 0).moved(SheetMove.Right, none, hiddenCol = hiddenCols).let { it.row to it.col })
+        assertEquals(0 to 0, cell(0, 2).moved(SheetMove.Left, none, hiddenCol = hiddenCols).let { it.row to it.col })
+        // Every row below hidden: Enter stays put rather than going into one.
+        assertEquals(5 to 0, cell(5, 0).moved(SheetMove.Down, none, { it > 5 }).let { it.row to it.col })
+        // Walking a block passes over its hidden rows too.
+        val block = cell(0, 0).extendTo(3, 0, none)
+        assertEquals(3 to 0, block.moved(SheetMove.Down, none, hiddenRows).let { it.row to it.col })
+    }
+
     @Test fun insideABlockEnterAndTabWalkThroughItAndWrap() {
         val block = cell(0, 0).extendTo(1, 1, none)
         val down = generateSequence(block) { it.moved(SheetMove.Down, none) }.take(5).map { it.row to it.col }.toList()

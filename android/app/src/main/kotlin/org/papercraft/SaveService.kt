@@ -58,8 +58,26 @@ class Drafts(context: Context) {
     /** Drops the kept edit of [uri], after a save or when the user discards changes. */
     fun discard(uri: Uri) = store.delete(key(uri))
 
-    /** Unsaved edits from earlier sessions, newest first. [Draft.file] keeps the version stamp from when it was opened, so saving a recovered edit still catches outside changes. */
-    fun pending(): List<Draft> = store.list().mapNotNull { e -> decodeDocFile(e.header)?.let { Draft(it, e.savedAt, e.size) } }
+    /** [uri] is open in an editor until [closed]: its draft is a live edit, left out of [pending]. */
+    fun opened(uri: Uri) = live.open(key(uri))
+
+    fun closed(uri: Uri) = live.close(key(uri))
+
+    /**
+     * Unsaved edits from earlier sessions, newest first; drafts of files open in an editor in this process don't count.
+     * [Draft.file] keeps the version stamp from when it was opened, so saving a recovered edit still catches outside changes.
+     */
+    fun pending(): List<Draft> = store.list().filter { it.key !in live }.mapNotNull { e ->
+        decodeDocFile(e.header)?.let { Draft(it, e.savedAt, e.size) }
+    }
+
+    /** The unsaved edit of [uri] an earlier session left, or null. */
+    fun leftOver(uri: Uri): Draft? = key(uri).let { k -> pending().firstOrNull { key(it.file.uri) == k } }
+
+    private companion object {
+        /** Shared by every window of the app: one process, one draft folder. */
+        val live = OpenKeys()
+    }
 }
 
 /** What "Save as" asks the system file picker for. [near] opens the picker in the original's folder, when the provider supports it. */

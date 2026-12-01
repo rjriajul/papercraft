@@ -41,11 +41,15 @@ internal fun decodeDocFile(line: String): DocFile? {
 
 val DocFileSaver = Saver<DocFile?, String>(save = { it?.encode() }, restore = ::decodeDocFile)
 
-/** Keeps access after restart: read and write when the provider allows it, else read only. */
-fun Context.keepAccess(uri: Uri) {
+/**
+ * Keeps access after restart: read and write when the provider allows it, else read only.
+ * False when the sender's grant can't be kept ("Open with" from most apps): it ends with this screen.
+ */
+fun Context.keepAccess(uri: Uri): Boolean {
     val rw = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-    runCatching { contentResolver.takePersistableUriPermission(uri, rw) }
+    return runCatching { contentResolver.takePersistableUriPermission(uri, rw) }
         .recoverCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        .isSuccess
 }
 
 /** What a provider query says about a file. */
@@ -78,14 +82,28 @@ fun Context.stampOf(uri: Uri): FileStamp {
 fun Context.describe(uri: Uri): DocFile {
     val m = runCatching { meta(uri) }.getOrNull()
     val n = m?.name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Untitled"
-    val ext = n.substringAfterLast('.', "").lowercase().ifEmpty {
-        MimeTypeMap.getSingleton().getExtensionFromMimeType(contentResolver.getType(uri)) ?: ""
-    }
+    val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
+    val ext = extOf(n, mime, MimeTypeMap.getSingleton().getExtensionFromMimeType(mime))
     // The write grant decides. Document flags are only hints: on this emulator the Downloads picker granted
     // write while the app still saw the file as read-only, and a provider that truly refuses makes the save
     // fail with SaveException.ReadOnly.
     val writable = checkCallingOrSelfUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
     return DocFile(uri, n, ext, m?.size ?: -1, System.currentTimeMillis(), m?.modified ?: -1, writable)
+}
+
+/**
+ * The type to open [name] as: its own extension when we know it, else the one its [mime] type names, else any text
+ * type as plain text ("notes.md", "app.log"). "Invoice v1.2" ends in ".2", which is no extension at all.
+ */
+internal fun extOf(name: String, mime: String?, mimeExt: String?): String {
+    fun known(ext: String?) = ext != null && (viewerOf(ext) != null || categoryOf(ext) != null)
+    val own = name.substringAfterLast('.', "").lowercase()
+    return when {
+        known(own) -> own
+        known(mimeExt) -> mimeExt!!
+        mime?.startsWith("text/") == true -> "txt"
+        else -> own
+    }
 }
 
 /** True if the file still exists and we may read it. Cheap metadata query, never downloads. Blocking. */

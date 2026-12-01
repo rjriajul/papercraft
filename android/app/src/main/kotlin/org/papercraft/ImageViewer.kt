@@ -32,24 +32,32 @@ import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 
 private const val MAX_IMAGE_SIDE = 4096 // bigger bitmaps crash the Canvas
+private const val MAX_IMAGE_BYTES = 90_000_000L // under the Canvas's 100 MB per-bitmap limit
 
 fun Context.loadImage(file: DocFile): ImageBitmap {
     val bytes = readBytes(file)
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_IMAGE_SIDE) sample *= 2
+    // 16-bit PNGs decode at 8 bytes a pixel, so the side cap alone still lets one past the Canvas's 100 MB limit.
+    val bytesPerPixel = if (bounds.outConfig == Bitmap.Config.RGBA_F16) 8L else 4L
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_IMAGE_SIDE ||
+        (bounds.outWidth / sample).toLong() * (bounds.outHeight / sample) * bytesPerPixel > MAX_IMAGE_BYTES
+    ) sample *= 2
     val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
         ?: error("This picture looks damaged.")
-    // Phone photos are stored sideways with an EXIF "rotate me" tag.
-    val degrees = when (ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0)) {
-        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-        else -> 0f
+    // Phone photos are stored sideways (and front-camera ones mirrored) with an EXIF orientation tag.
+    val turn = Matrix()
+    when (ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0)) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> turn.setScale(-1f, 1f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> turn.setRotate(180f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> turn.setScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> turn.apply { setRotate(90f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_90 -> turn.setRotate(90f)
+        ExifInterface.ORIENTATION_TRANSVERSE -> turn.apply { setRotate(-90f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_270 -> turn.setRotate(270f)
     }
-    val upright = if (degrees == 0f) bmp
-    else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(degrees) }, true)
+    val upright = if (turn.isIdentity) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, turn, true)
     return upright.asImageBitmap()
 }
 

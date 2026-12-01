@@ -70,8 +70,9 @@ const MAX_PIXELS: f64 = 16e6;
 // PDFium's parser recurses on nested objects.
 const ENGINE_STACK: usize = 8 * 1024 * 1024;
 
-fn bad(e: PdfiumError) -> CoreError {
-    CoreError::BadFile(format!("Can't read this PDF: {e}"))
+// PDFium's errors are internal names like "PdfiumLibraryInternalError(FormatError)", useless to a reader.
+fn bad(_: PdfiumError) -> CoreError {
+    CoreError::BadFile("This PDF is damaged, or it isn't really a PDF.".into())
 }
 
 fn engine_stopped() -> CoreError {
@@ -165,6 +166,10 @@ impl PdfFile {
                 e => bad(e),
             })?;
             let sizes = doc.pages().page_sizes().map_err(bad)?;
+            // A damaged page tree can open with no pages, which would show as an empty "Page 1 of 0".
+            if sizes.is_empty() {
+                return Err(CoreError::BadFile("This PDF has no pages. It may be damaged.".into()));
+            }
             let sizes = sizes.iter().map(|r| PdfPageSize { width: r.width().value, height: r.height().value }).collect();
             engine.docs.insert(id, doc);
             Ok(sizes)

@@ -183,8 +183,16 @@ sealed interface SaveReaction {
     data object ConfirmOverwrite : SaveReaction
 }
 
-/** The reaction to [error], thrown by [SaveService] or by [EditableDoc.save]. The draft keeps the edit in every case. */
-fun saveReaction(error: Throwable): SaveReaction = when (error) {
+/** True when [error] means a write over the file began and didn't finish, so the file may be cut short. */
+fun damagesFile(error: Throwable): Boolean = error is SaveException.WriteFailed || error is SaveException.Incomplete
+
+/**
+ * The reaction to [error], thrown by [SaveService] or by [EditableDoc.save]. The draft keeps the edit in every case.
+ * [inPlace] is true for a save over the open file, which a failed write may have damaged.
+ */
+fun saveReaction(error: Throwable, inPlace: Boolean = false): SaveReaction = if (inPlace && damagesFile(error)) {
+    SaveReaction.Tell("Saving didn't finish, so the file may be damaged. Your changes are kept: save again or save a copy.", true)
+} else when (error) {
     is SaveException.NeedsSaveAs -> SaveReaction.PickNewFile
     is SaveException.ChangedOnDisk -> SaveReaction.ConfirmOverwrite
     is SaveException.ReadOnly -> SaveReaction.Tell("This file is read-only here. Save a copy to keep your changes.", true)
@@ -302,17 +310,35 @@ private class EditShellState<D : EditableDoc>(
     var closeAfterSave = false
     var pickNewFile: (SaveAsRequest) -> Unit = {}
 
-    /** Reads the file (or its draft) and opens it. Blocking. */
-    fun load(open: (ByteArray) -> D): Pair<DocFile, D> {
-        // A fresh version stamp: the viewer's may be from long ago, and the bytes are read now.
-        val t = target ?: if (fromDraft) file else context.describe(file.uri)
-        val bytes = if (fromDraft) saver.drafts.read(t) ?: error("The unsaved changes to this file are gone.") else context.readBytes(t)
-        return t to open(bytes)
+    /** True after a save over the file failed partway: the file may be cut short, so the draft is the last good copy. */
+    var damaged by mutableStateOf(false)
+
+    /** Reads the file (or its draft) and opens it; the flag is true when it opened a draft an earlier session left. Blocking. */
+    fun load(open: (ByteArray) -> D): Triple<DocFile, D, Boolean> {
+        // Unsaved work an earlier session left for this file opens instead of the file, so the next draft or save doesn't drop it.
+        val left = if (target == null && !fromDraft) saver.drafts.leftOver(file.uri) else null
+        // A fresh version stamp: the viewer's may be from long ago, and the bytes are read now. A left draft keeps the
+        // stamp from when its edit began, so saving it still catches outside changes.
+        val t = target ?: when {
+            fromDraft -> file
+            left != null -> context.describe(file.uri).copy(size = left.file.size, modified = left.file.modified)
+            else -> context.describe(file.uri)
+        }
+        val bytes = if (fromDraft || left != null) {
+            saver.drafts.read(t) ?: error("The unsaved changes to this file are gone.")
+        } else {
+            context.readBytes(t)
+        }
+        return Triple(t, open(bytes), left != null)
     }
 
-    fun opened(t: DocFile, doc: D): EditScope<D> {
+    fun opened(t: DocFile, doc: D, leftDraft: Boolean): EditScope<D> {
         target = t
-        return EditScope(doc, EditState(restored = fromDraft), engine, scope, ::message).also { edit = it }
+        if (leftDraft) fromDraft = true
+        return EditScope(doc, EditState(restored = fromDraft), engine, scope, ::message).also {
+            edit = it
+            if (leftDraft) message("Opened your unsaved changes to this file.")
+        }
     }
 
     fun release(doc: D) {
@@ -365,19 +391,23 @@ private class EditShellState<D : EditableDoc>(
         if (e.doc.converted && !savedAsNew) return saveAs()
         busy = true
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var ok = false
             try {
                 val (rev, bytes) = withContext(engine) { e.state.revision to e.doc.save() }
                 val saved = withContext(NonCancellable + Dispatchers.IO) {
                     files.withLock { saver.save(t, bytes, overwrite, draft = e.state.needsDraft(rev)).also { e.state.saved(rev) } }
                 }
                 saved(e, saved)
+                ok = true
             } catch (x: CancellationException) {
                 throw x
             } catch (x: Throwable) {
-                react(saveReaction(x))
+                if (damagesFile(x)) damaged = true
+                react(saveReaction(x, inPlace = true))
             } finally {
                 busy = false
             }
+            if (ok) closeIfSaved(e)
         }
     }
 
@@ -399,6 +429,7 @@ private class EditShellState<D : EditableDoc>(
         val from = target
         busy = true
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var ok = false
             try {
                 val (rev, bytes) = withContext(engine) { e.state.revision to e.doc.save() }
                 val saved = withContext(NonCancellable + Dispatchers.IO) {
@@ -406,6 +437,7 @@ private class EditShellState<D : EditableDoc>(
                 }
                 savedAsNew = true
                 saved(e, saved)
+                ok = true
             } catch (x: CancellationException) {
                 throw x
             } catch (x: Throwable) {
@@ -413,14 +445,32 @@ private class EditShellState<D : EditableDoc>(
             } finally {
                 busy = false
             }
+            if (ok) closeIfSaved(e)
         }
     }
 
     private fun saved(e: EditScope<D>, file: DocFile) {
         target = file
         fromDraft = false
+        damaged = false
         e.saves++
-        if (closeAfterSave) onClose() else message("Saved")
+        if (!closeAfterSave) message("Saved")
+    }
+
+    /**
+     * After a save that succeeded: when the user asked to save and close, closes, unless edits landed while it ran
+     * (or "Save" was tapped in the close question while it ran); those get saved first.
+     */
+    private fun closeIfSaved(e: EditScope<D>) {
+        if (!closeAfterSave) return
+        e.commitPending()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(engine) {} // after the input just sent
+            when (e.state.closeAction()) {
+                CloseAction.Close -> onClose()
+                CloseAction.AskToSave -> save()
+            }
+        }
     }
 
     private fun react(reaction: SaveReaction) {
@@ -456,11 +506,14 @@ private class EditShellState<D : EditableDoc>(
         askClose = false
         val e = edit
         val t = target
+        // After a failed save the file may be cut short: the edit stays in the draft, offered again on the next open.
+        val keep = damaged
         scope.launch {
+            if (keep && e != null) writeDraft(e)
             withContext(NonCancellable + Dispatchers.IO) {
                 files.withLock {
                     e?.state?.discarded()
-                    if (t != null) runCatching { saver.drafts.discard(t.uri) }
+                    if (t != null && !keep) runCatching { saver.drafts.discard(t.uri) }
                 }
             }
             onClose()
@@ -515,7 +568,7 @@ fun <D : EditableDoc> EditShell(
             val loaded = withContext(NonCancellable + Dispatchers.IO) {
                 runCatching { shell.load(open) }.onSuccess { doc = it.second }
             }
-            value = loaded.map { (t, d) -> shell.opened(t, d) }
+            value = loaded.map { (t, d, leftDraft) -> shell.opened(t, d, leftDraft) }
             awaitCancellation()
         } finally {
             doc?.let(shell::release)
@@ -523,6 +576,12 @@ fun <D : EditableDoc> EditShell(
     }
     val edit = shell.edit
     BackHandler { shell.requestClose() }
+    // While this editor is open its draft is a live edit: recovery in another window of the app leaves it alone.
+    val live = shell.target?.uri
+    DisposableEffect(live) {
+        live?.let(shell.saver.drafts::opened)
+        onDispose { live?.let(shell.saver.drafts::closed) }
+    }
 
     if (edit != null) {
         // The draft: each edit restarts the wait.
@@ -571,7 +630,16 @@ fun <D : EditableDoc> EditShell(
         AlertDialog(
             onDismissRequest = { shell.askClose = false },
             title = { Text("Save changes?") },
-            text = { Text("Your changes to \"${(shell.target ?: file).name}\" aren't saved yet.") },
+            text = {
+                val name = (shell.target ?: file).name
+                Text(
+                    if (shell.damaged) {
+                        "Saving \"$name\" didn't finish, so the file may be damaged. Discard keeps your changes, and Papercraft offers them again when you open the file."
+                    } else {
+                        "Your changes to \"$name\" aren't saved yet."
+                    },
+                )
+            },
             confirmButton = { TextButton(shell::saveAndClose) { Text("Save") } },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

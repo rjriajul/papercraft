@@ -131,6 +131,9 @@ interface Pages {
     /** Page [index]'s links. */
     suspend fun links(index: Int): List<PageLink> = emptyList()
 
+    /** Page [index]'s width over height when known before drawing it. */
+    fun aspect(index: Int): Float? = null
+
     /** Frees the file once any render in flight has finished. */
     fun closeLater()
 }
@@ -183,7 +186,7 @@ fun PagedViewer(
             val box = hit.boxes.firstOrNull() ?: return@LaunchedEffect list.animateScrollToItem(hit.page)
             // The match lands a third of the way down the screen and, when zoomed in, across into view.
             val pageWidth = with(density) { (screenWidth * zoom - 24.dp).toPx() }
-            val px = box.scaled(pageWidth, pageWidth / (aspects[hit.page] ?: aspects[0] ?: (1 / 1.414f)))
+            val px = box.scaled(pageWidth, pageWidth / (aspects[hit.page] ?: doc.aspect(hit.page) ?: aspects[0] ?: (1 / 1.414f)))
             list.animateScrollToItem(hit.page, (px.top - list.layoutInfo.viewportSize.height / 3).toInt().coerceAtLeast(0))
             val left = px.left + with(density) { 12.dp.toPx() } - hScroll.viewportSize / 3
             hScroll.animateScrollTo(left.toInt().coerceIn(0, hScroll.maxValue))
@@ -230,7 +233,9 @@ fun PagedViewer(
         Box(
             Modifier.fillMaxSize()
                 // Two fingers zoom; the Initial pass takes them before the page list can scroll with them.
-                .pointerInput(Unit) {
+                // Keyed on what zoomBy reads: a running gesture loop keeps its first lambda, so after a rotation it
+                // would zoom with the old screen width and never settle its anchor.
+                .pointerInput(screenPx, listTop) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         do {
@@ -243,7 +248,7 @@ fun PagedViewer(
                         } while (event.changes.any { it.pressed })
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(screenPx, listTop) {
                     detectTapGestures(
                         onTap = { onTap() },
                         onDoubleTap = { p -> animateZoomTo(if (zoom > 1f) 1f else 2f, p) },
@@ -288,7 +293,7 @@ fun PagedViewer(
                         }
                     }
                     val alpha by animateFloatAsState(if (page != null) 1f else 0f, tween(220), label = "page")
-                    val aspect = aspects[i] ?: aspects[0] ?: (1 / 1.414f) // A4 until we know better
+                    val aspect = aspects[i] ?: doc.aspect(i) ?: aspects[0] ?: (1 / 1.414f) // A4 until we know better
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         doc.title(i)?.let {
                             Text(
@@ -380,7 +385,7 @@ fun PagedViewer(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Box(
-                                Modifier.fillMaxWidth().aspectRatio(aspects[i] ?: aspects[0] ?: (1 / 1.414f))
+                                Modifier.fillMaxWidth().aspectRatio(aspects[i] ?: doc.aspect(i) ?: aspects[0] ?: (1 / 1.414f))
                                     .shadow(1.dp, MaterialTheme.shapes.extraSmall).background(Color.White),
                             ) {
                                 thumb?.let { Image(it, null, Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }, contentScale = ContentScale.FillBounds) }

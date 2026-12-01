@@ -19,7 +19,16 @@ class PasswordProtectedException(val wrongPassword: Boolean) :
 class PdfDoc private constructor(private val file: PdfFile) : Pages {
     override val pageCount = file.pageCount().toInt()
 
-    override suspend fun render(index: Int, width: Int): Bitmap? = withContext(Dispatchers.IO) {
+    // Every page's shape is known from opening, so pages not drawn yet already take their real height.
+    private val aspects = FloatArray(pageCount) { i -> file.pageSize(i.toUInt())?.let { it.width / it.height } ?: 0f }
+
+    override fun aspect(index: Int): Float? = aspects.getOrNull(index)?.takeIf { it.isFinite() && it > 0f }
+
+    // One call at a time, like the engine: a page that scrolls away before its turn is never drawn, so a fling
+    // doesn't queue every page it passed ahead of the one it stops on.
+    private val engine = Dispatchers.IO.limitedParallelism(1)
+
+    override suspend fun render(index: Int, width: Int): Bitmap? = withContext(engine) {
         val img = file.render(index.toUInt(), width.toUInt()) ?: return@withContext null
         Bitmap.createBitmap(img.width.toInt(), img.height.toInt(), Bitmap.Config.ARGB_8888)
             .apply { copyPixelsFromBuffer(ByteBuffer.wrap(img.pixels)) }
@@ -28,9 +37,9 @@ class PdfDoc private constructor(private val file: PdfFile) : Pages {
     /** Page [index]'s size in points as drawn, or null past the last page. */
     fun pageSize(index: Int): PdfPageSize? = file.pageSize(index.toUInt())
 
-    override suspend fun text(index: Int): String? = withContext(Dispatchers.IO) { file.pageText(index.toUInt()) }
+    override suspend fun text(index: Int): String? = withContext(engine) { file.pageText(index.toUInt()) }
 
-    override suspend fun links(index: Int): List<PageLink> = withContext(Dispatchers.IO) {
+    override suspend fun links(index: Int): List<PageLink> = withContext(engine) {
         val size = file.pageSize(index.toUInt()) ?: return@withContext emptyList()
         file.pageLinks(index.toUInt()).map {
             val a = it.area

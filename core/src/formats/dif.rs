@@ -7,7 +7,8 @@ use crate::text::decode_text;
 pub fn parse_dif(bytes: Vec<u8>) -> Result<Vec<Vec<String>>, CoreError> {
     // Limit: the whole table crosses the FFI at once; page it if 1M-row files show up.
     let text = decode_text(bytes);
-    let mut lines = text.lines();
+    // A bare carriage return ends a line too: classic Mac files have no line feeds.
+    let mut lines = text.lines().flat_map(|line| line.split('\r'));
     if !lines.next().is_some_and(|l| l.trim().eq_ignore_ascii_case("TABLE")) {
         return Err(CoreError::BadFile("This isn't a DIF file.".into()));
     }
@@ -103,6 +104,8 @@ mod tests {
         assert_eq!(parse_dif(dif.as_bytes().to_vec()).unwrap(), expected);
         // Excel writes CRLF line ends.
         assert_eq!(parse_dif(dif.replace('\n', "\r\n").into_bytes()).unwrap(), expected);
+        // Classic Mac line ends.
+        assert_eq!(parse_dif(dif.replace('\n', "\r").into_bytes()).unwrap(), expected);
         assert!(parse_dif(b"name,value\n".to_vec()).is_err());
     }
 }

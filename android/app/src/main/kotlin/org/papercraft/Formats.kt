@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 /** The office family a file belongs to, for filters and badges. White text on each color is ≥4.5:1. */
 enum class Category(val label: String, val color: Color, val exts: Set<String>) {
     Docs("Docs", Color(0xFF2B579A), setOf(
-        "doc", "docx", "docm", "dot", "dotx", "dotm", "wps", "wpt", "txt", "rtf", "xml", "html", "htm", "mht", "mhtml",
+        "doc", "docx", "docm", "dot", "dotx", "dotm", "wps", "wpt", "txt", "rtf", "xml", "html", "htm", "mht", "mhtml", "eml",
     )),
     Sheets("Sheets", Color(0xFF217346), setOf(
         "xls", "xlsx", "xlsm", "xlt", "xltx", "xltm", "xla", "xlam", "et", "ett", "csv", "dbf", "dif", "prn",
@@ -51,7 +51,7 @@ enum class Viewer(val exts: Set<String>, val nouns: List<String>, val fullScreen
     Table(setOf("csv", "dbf", "dif"), listOf("CSV file", "dBASE table", "DIF file")),
     Text(setOf("txt", "rtf", "xml", "prn"), listOf("text file", "RTF document", "XML file", "print file")),
     Web(setOf("html", "htm"), listOf("web page")),
-    WebArchive(setOf("mht", "mhtml"), listOf("saved web page")),
+    WebArchive(setOf("mht", "mhtml", "eml"), listOf("saved web page", "email")),
 }
 
 /** "a X, Y or Z", from each viewer's [Viewer.nouns]. */
@@ -63,7 +63,7 @@ fun viewerOf(ext: String): Viewer? = Viewer.entries.firstOrNull { ext in it.exts
 
 private val typeNouns = mapOf(
     "txt" to "Text file", "rtf" to "RTF document", "xml" to "XML file", "prn" to "Print file",
-    "csv" to "CSV file", "dbf" to "dBASE table", "dif" to "DIF file", "pdf" to "PDF",
+    "csv" to "CSV file", "dbf" to "dBASE table", "dif" to "DIF file", "pdf" to "PDF", "eml" to "Email",
 )
 
 /** What a recent-file row calls [ext]'s type, e.g. "RTF document", "Spreadsheet", "ZIP file". */

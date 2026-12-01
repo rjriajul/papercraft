@@ -34,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,8 +46,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // Loads the native core (JNA + libpapercraft_core.so) now, off the main thread, instead of on the first file open.
         if (savedInstanceState == null) kotlin.concurrent.thread(isDaemon = true, name = "core-warmup") { runCatching { decodeText(ByteArray(0)) } }
-        // A file handed to us by another app ("Open with"); only on first launch, not after recreation.
-        val launchUri = intent?.data.takeIf { savedInstanceState == null }
+        // A file handed to us by another app ("Open with"). The saved `launching` flag keeps a recreation from opening
+        // it twice, and lets one that cut the opening short finish it.
+        val launchUri = intent?.data
         val settings = Settings(this)
         setContent {
             var mode by remember { mutableStateOf(settings.theme) }
@@ -71,16 +73,22 @@ fun App(launchUri: Uri?, themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Uni
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var recents by remember { mutableStateOf(store.load()) }
+    // Another Papercraft window ("Open with" from a file manager) may have added a file meanwhile.
+    LifecycleResumeEffect(Unit) {
+        recents = store.load()
+        onPauseOrDispose {}
+    }
     var file by rememberSaveable(stateSaver = DocFileSaver) { mutableStateOf<DocFile?>(null) }
     var launching by rememberSaveable { mutableStateOf(launchUri != null) }
     var restored by rememberSaveable(stateSaver = DocFileSaver) { mutableStateOf<DocFile?>(null) }
 
     suspend fun openUri(uri: Uri) {
         // Keeps access after restart (read and write when the provider allows it), if the sending app allows it.
-        context.keepAccess(uri)
+        val kept = context.keepAccess(uri)
         val (f, readable) = withContext(Dispatchers.IO) { context.describe(uri) to context.isReachable(uri) }
-        // An unreadable file still opens (the viewer explains why) but stays out of Recent.
-        if (readable) recents = store.add(f)
+        // An unreadable file still opens (the viewer explains why) but stays out of Recent, as does one we
+        // can't reopen later: it would only say "moved or deleted" when tapped.
+        if (readable && kept) recents = store.add(f)
         file = f
     }
 

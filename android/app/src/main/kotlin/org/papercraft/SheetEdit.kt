@@ -137,7 +137,7 @@ private val SelectionSaver = listSaver<SheetSelection, Int>(
 /** Which edit the shown workbook holds, and what to do once the next reload lands. Read and written on the main thread. */
 private class SheetReload {
     /** The [EditScope.version] the shown workbook was saved at. */
-    var shown = -1
+    var shown by mutableIntStateOf(-1)
 
     /** The version a cell entry made: its text already shows, so the reload can wait for a pause. */
     var cellEdit = -1
@@ -199,7 +199,13 @@ private fun SheetEditing(edit: EditScope<SheetDocEdit>) {
             throw e
         } catch (e: Throwable) {
             val text = e.message ?: "Papercraft can't show this spreadsheet."
-            if (book == null) failed = text else edit.message(text)
+            if (book == null) {
+                failed = text
+            } else {
+                edit.message(text)
+                // Editing goes on over the workbook already shown rather than staying locked.
+                reload.shown = target
+            }
         }
     }
     val shownBook = book
@@ -215,6 +221,11 @@ private fun SheetEditing(edit: EditScope<SheetDocEdit>) {
     val grid = loaded?.second?.getOrNull()
     val merges = grid?.merges ?: NO_MERGES
     val at = Triple(sheet, selection.row, selection.col)
+    // A lone cell selected without the sheet's merges (A1 on opening, after deleting rows) takes its whole merge, as a tap does.
+    LaunchedEffect(grid) { grid?.let { selection = selection.snapped(it.merges) } }
+    // Until the reload after a change other than typing lands, the shown sheets and their indices may not be the
+    // engine's (a sheet moved, deleted or undone), so nothing that names a sheet by index can run.
+    val stale = edit.version != reload.shown && edit.version != reload.cellEdit
 
     LaunchedEffect(at, edit.version) {
         if (sheet < 0) return@LaunchedEffect
@@ -254,7 +265,8 @@ private fun SheetEditing(edit: EditScope<SheetDocEdit>) {
     }
     fun move(way: SheetMove) {
         commit()
-        selection = selection.moved(way, merges)
+        val g = grid
+        selection = selection.moved(way, merges, { g != null && g.rows.size(it) == 0f }, { g != null && g.cols.size(it) == 0f })
     }
     fun goToSheet(index: Int) {
         commit()
@@ -362,7 +374,8 @@ private fun SheetEditing(edit: EditScope<SheetDocEdit>) {
                 style = MaterialTheme.typography.labelLarge, maxLines = 1,
             )
             OutlinedTextField(
-                field.value, { field.value = it },
+                // Typing waits until the field holds the selected cell, so it never lands in the cell selected before.
+                field.value, { if (!stale && field.owner == at) field.value = it },
                 Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Cell contents" }
                     .onPreviewKeyEvent { e ->
                         val way = when (e.key) {
@@ -388,7 +401,7 @@ private fun SheetEditing(edit: EditScope<SheetDocEdit>) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val on = grid != null
+            val on = grid != null && !stale
             FilterChip(
                 style?.bold == true, { restyle(SheetStyleEdit(bold = style?.bold != true)) },
                 { Text("B", fontWeight = FontWeight.Bold) }, Modifier.semantics { contentDescription = "Bold" }, enabled = on,
@@ -479,6 +492,7 @@ private fun SheetEditing(edit: EditScope<SheetDocEdit>) {
                         Box {
                             Tab(
                                 selected = index == sheet,
+                                enabled = !stale,
                                 // Tapping the open sheet's tab opens its menu.
                                 onClick = { if (index == sheet) menuOpen = true else goToSheet(index) },
                                 text = { Text(names[index], maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -501,7 +515,7 @@ private fun SheetEditing(edit: EditScope<SheetDocEdit>) {
                         }
                     }
                 }
-                IconButton({ addSheet() }, enabled = shownBook != null) { Icon(painterResource(R.drawable.ic_add), "Add sheet") }
+                IconButton({ addSheet() }, enabled = shownBook != null && !stale) { Icon(painterResource(R.drawable.ic_add), "Add sheet") }
                 IconButton({ zoom.floatValue = (zoom.floatValue / 1.5f).coerceAtLeast(EDIT_MIN_ZOOM) }, enabled = zoom.floatValue > EDIT_MIN_ZOOM) {
                     Icon(painterResource(R.drawable.ic_zoom_out), "Zoom out")
                 }
@@ -623,13 +637,15 @@ private fun SheetColorMenu(label: String, enabled: Boolean, onPick: (String) -> 
  */
 private class CellField {
     var value by mutableStateOf(TextFieldValue())
-    private var owner: Triple<Int, Int, Int>? = null
+    var owner by mutableStateOf<Triple<Int, Int, Int>?>(null)
+        private set
     private var sent = ""
 
     fun load(owner: Triple<Int, Int, Int>, input: String) {
         if (owner != this.owner) {
             this.owner = owner
-            value = TextFieldValue(input, TextRange(input.length))
+            // Selected, as in other spreadsheets: typing replaces the value (1000, then 1500, was 10001500), a tap edits it.
+            value = TextFieldValue(input, TextRange(0, input.length))
             sent = input
         } else if (value.text == sent) {
             value = value.copy(text = input)

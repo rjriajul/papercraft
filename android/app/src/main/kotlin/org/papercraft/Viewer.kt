@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -128,7 +129,8 @@ fun ViewerScreen(file: DocFile, onBack: () -> Unit) {
                 }
                 Viewer.Pdf -> PdfUnlock(file) { password, attempt, locked ->
                     Loaded<Pages>(file, { PdfDoc.open(this, file.uri, password) }, release = Pages::closeLater, key = attempt, locked = locked) {
-                        PagedViewer(it, barSpace, chrome, toggle, { s -> status = s }, saveThumb, find, goTo) { goTo = false }
+                        // A locked file's first page must not show on the home screen to anyone holding the phone.
+                        PagedViewer(it, barSpace, chrome, toggle, { s -> status = s }, if (password == null) saveThumb else { _ -> }, find, goTo) { goTo = false }
                     }
                 }
                 else -> error("not a full-screen viewer")
@@ -250,7 +252,14 @@ private fun <T : Any> Loaded(
     val context = LocalContext.current
     val result by produceState<Result<T>?>(null, file.uri, key) {
         val log = OpenLog.of(context, file)
-        val loaded = withContext(NonCancellable + Dispatchers.IO) { runCatching { context.load() } }
+        var done: Result<T>? = null
+        // withContext drops its result when the caller was cancelled meanwhile (the user left): release it here then.
+        val loaded = try {
+            withContext(NonCancellable + Dispatchers.IO) { runCatching { context.load() }.also { done = it } }
+        } catch (e: CancellationException) {
+            done?.getOrNull()?.let(release)
+            throw e
+        }
         log?.step(if (loaded.isSuccess) "loaded, spinner goes" else "failed to load")
         value = loaded
         awaitDispose { loaded.getOrNull()?.let(release) }

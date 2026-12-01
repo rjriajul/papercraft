@@ -4,9 +4,10 @@
         android:icon="@mipmap/ic_launcher"
         android:label="Papercraft"
         android:theme="@style/Theme.Papercraft">
+        <!-- Compose redraws for these changes itself; recreating the activity would drop an editor's latest typing. -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|keyboard|keyboardHidden|navigation"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

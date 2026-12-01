@@ -8,6 +8,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Edited bytes kept in app storage until they're saved, so a crash or a killed process loses nothing.
@@ -80,6 +81,24 @@ class DraftStore(private val dir: File) {
         const val MAX_HEADER = 64 * 1024
         const val STALE_TMP_MS = 60_000L
     }
+}
+
+/**
+ * Draft keys of documents open in an editor right now, counted per editor. Their drafts belong to a live edit, not to a
+ * session that ended, so recovery (in another window of the app) must leave them alone. Thread-safe.
+ */
+class OpenKeys {
+    private val counts = ConcurrentHashMap<String, Int>()
+
+    fun open(key: String) {
+        counts.merge(key, 1, Int::plus)
+    }
+
+    fun close(key: String) {
+        counts.computeIfPresent(key) { _, n -> (n - 1).takeIf { it > 0 } }
+    }
+
+    operator fun contains(key: String): Boolean = counts.containsKey(key)
 }
 
 /** A file-name-safe key for [id] (a URI string): its SHA-256 in hex. */

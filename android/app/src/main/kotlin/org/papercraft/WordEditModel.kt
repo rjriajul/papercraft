@@ -106,10 +106,24 @@ private fun wordPara(p: DocParagraph, joinsPrevious: Boolean, joinsNext: Boolean
         styleId = p.styleId,
         styleName = p.styleName,
         spans = spans,
-        locks = spans.filter { !it.run.editable }.map { WordLock(it.start, it.end) },
+        locks = locksOf(spans),
         joinsPrevious = joinsPrevious,
         joinsNext = joinsNext,
     )
+}
+
+/**
+ * The locked stretches of [spans]. Touching locked runs make one lock: they may be runs of one link, which the engine
+ * can't cut between. Limit: two links side by side then can't take text between them; the core reporting each lock lifts it.
+ */
+private fun locksOf(spans: List<WordSpan>): List<WordLock> {
+    val locks = ArrayList<WordLock>()
+    for (span in spans) {
+        if (span.run.editable) continue
+        val last = locks.lastOrNull()
+        if (last != null && last.end == span.start) locks[locks.size - 1] = last.copy(end = span.end) else locks += WordLock(span.start, span.end)
+    }
+    return locks
 }
 
 private val headingName = Regex("""heading\s*([1-9])""", RegexOption.IGNORE_CASE)
@@ -169,6 +183,14 @@ internal fun List<WordLock>.after(change: FieldChange): List<WordLock> = mapNotN
 }
 
 /**
+ * Typed or pasted [text] as the engine keeps it, so field offsets stay the engine's: "\r\n" and "\r" line ends read as
+ * "\n", and the object mark U+FFFC and control characters other than tab, line break and page break go.
+ */
+internal fun wordEngineText(text: String): String =
+    text.replace("\r\n", "\n").replace('\r', '\n')
+        .filter { it == '\t' || it == '\n' || it == '\u000B' || it == '\u000C' || !(it.isISOControl() || it == '\uFFFC') }
+
+/**
  * A change typed with Enter (or pasted with line ends): the same change without its newlines, and the offsets in the
  * resulting paragraph where it splits, in ascending order. Null when [change] has no newline.
  */
@@ -219,9 +241,10 @@ internal data class WordLook(
     val font: String?,
 )
 
-/** The formatting every run in [start, end) of [spans] shares. */
+/** The formatting every editable run in [start, end) of [spans] shares. */
 internal fun selectionLook(spans: List<WordSpan>, start: Int, end: Int): WordLook {
-    val runs = spans.filter { it.end > start && it.start < end }.map { it.run }
+    // Locked runs keep their look whatever formatting does, so they'd leave a toggle mixed forever.
+    val runs = spans.filter { it.end > start && it.start < end && it.run.editable }.map { it.run }
     fun <T> shared(field: (DocRun) -> T): T? = runs.map(field).distinct().singleOrNull()
     return WordLook(
         bold = shared { it.bold }, italic = shared { it.italic }, underline = shared { it.underline }, strike = shared { it.strike },

@@ -19,6 +19,15 @@ use super::{OfficeFamily, bad};
 use crate::CoreError;
 
 pub fn to_ooxml(bytes: Vec<u8>, family: OfficeFamily) -> Result<Vec<u8>, CoreError> {
+    // Neither a zip (checked by the callers) nor a compound file: the readers' errors ("CFB error: invalid header") mean nothing to a reader.
+    if !bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+        let what = match family {
+            OfficeFamily::Document => "document",
+            OfficeFamily::Presentation => "presentation",
+            OfficeFamily::Spreadsheet => "spreadsheet",
+        };
+        return Err(CoreError::BadFile(format!("This file is damaged, or it isn't really a {what}.")));
+    }
     match family {
         OfficeFamily::Document => doc::to_docx(bytes),
         OfficeFamily::Presentation => {

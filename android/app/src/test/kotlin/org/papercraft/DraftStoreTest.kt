@@ -90,6 +90,28 @@ class DraftStoreTest {
         store().read("../secrets")
     }
 
+    @Test fun openKeysCountEveryEditorUntilTheLastCloses() {
+        val open = OpenKeys()
+        assertFalse("a1" in open)
+        open.open("a1")
+        open.open("a1") // the same file in a second window
+        open.close("a1")
+        assertTrue("a1" in open)
+        open.close("a1")
+        assertFalse("a1" in open)
+        open.close("a1") // closing again stays closed
+        assertFalse("a1" in open)
+    }
+
+    @Test fun liveDraftsAreLeftOutOfRecovery() {
+        val s = store()
+        s.put("live", "h", byteArrayOf(1))
+        s.put("left", "h", byteArrayOf(2))
+        val open = OpenKeys().apply { open("live") }
+        // What Drafts.pending offers.
+        assertEquals(listOf("left"), s.list().filter { it.key !in open }.map { it.key })
+    }
+
     @Test fun draftKeyIsStableHexPerUri() {
         val k = draftKey("content://com.android.externalstorage.documents/document/primary%3AReport.docx")
         assertEquals(64, k.length)

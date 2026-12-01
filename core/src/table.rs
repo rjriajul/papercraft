@@ -10,16 +10,43 @@ const SAMPLE_LINES: usize = 20;
 pub fn parse_csv(bytes: Vec<u8>) -> Vec<Vec<String>> {
     // Limit: the whole table crosses the FFI at once; page it if 1M-row files show up.
     let text = decode_text(bytes);
-    csv::ReaderBuilder::new()
+    let bytes = text.as_bytes();
+    let mut reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
         .delimiter(delimiter(&text))
-        .from_reader(text.as_bytes())
-        .byte_records()
+        .from_reader(bytes);
+    let mut record = csv::ByteRecord::new();
+    let mut rows = Vec::new();
+    loop {
+        let mut at = reader.position().byte() as usize;
+        // The \n of the \r\n that ended the last row may be still unread.
+        if at > 0 && bytes[at - 1] == b'\r' && bytes.get(at) == Some(&b'\n') {
+            at += 1;
+        }
         // A flexible reader over a string has no error to report; should one come, the rows read so far stay.
-        .map_while(Result::ok)
-        .map(|record| record.iter().map(|field| String::from_utf8_lossy(field).into_owned()).collect())
-        .collect()
+        if !reader.read_byte_record(&mut record).unwrap_or(false) {
+            break;
+        }
+        // The reader skips blank lines, but they are rows to a spreadsheet: put them back so row numbers match.
+        rows.extend(std::iter::repeat_n(Vec::new(), line_ends(&bytes[at..])));
+        rows.push(record.iter().map(|field| String::from_utf8_lossy(field).into_owned()).collect());
+    }
+    rows
+}
+
+/// How many line ends (\r\n, \r or \n) `text` starts with.
+fn line_ends(text: &[u8]) -> usize {
+    let (mut count, mut i) = (0, 0);
+    while let Some(&byte) = text.get(i) {
+        match byte {
+            b'\r' if text.get(i + 1) == Some(&b'\n') => i += 2,
+            b'\r' | b'\n' => i += 1,
+            _ => break,
+        }
+        count += 1;
+    }
+    count
 }
 
 /// The delimiter that splits the most of the first non-blank lines into the same number of fields,
@@ -62,6 +89,21 @@ mod tests {
     fn comma_quotes_and_ragged_rows() {
         let rows = parse_csv(b"name,note\nAnn,\"a, b\"\nBob\n".to_vec());
         assert_eq!(rows, [vec!["name", "note"], vec!["Ann", "a, b"], vec!["Bob"]]);
+    }
+
+    #[test]
+    fn blank_lines_stay_rows() {
+        let empty = Vec::<String>::new;
+        assert_eq!(parse_csv(b"\na\n\nb\r\n\r\n\"x\ny\",1\r\rz\n\n".to_vec()), [
+            empty(),
+            vec!["a".to_owned()],
+            empty(),
+            vec!["b".to_owned()],
+            empty(),
+            vec!["x\ny".to_owned(), "1".to_owned()],
+            empty(),
+            vec!["z".to_owned()],
+        ]);
     }
 
     #[test]

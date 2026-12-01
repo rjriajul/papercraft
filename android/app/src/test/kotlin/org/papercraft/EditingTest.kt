@@ -121,6 +121,16 @@ class EditingTest {
         assertEquals(CloseAction.Close, s.closeAction())
     }
 
+    @Test fun saveToCloseSavesAgainWhenEditsLandedDuringIt() {
+        val s = state()
+        val running = s.edited(now = 0) // the save already running when "Save" is tapped in the close question
+        val later = s.edited(now = 1)
+        s.saved(running)
+        assertEquals(CloseAction.AskToSave, s.closeAction()) // save again, don't close yet
+        s.saved(later)
+        assertEquals(CloseAction.Close, s.closeAction())
+    }
+
     @Test fun restoredDraftAsksBeforeClosing() {
         assertEquals(CloseAction.AskToSave, state(restored = true).closeAction())
     }
@@ -149,6 +159,22 @@ class EditingTest {
             val r = saveReaction(e) as SaveReaction.Tell
             assertTrue(r.offerSaveAs)
             assertTrue(r.text, r.text.contains("changes are kept"))
+        }
+    }
+
+    @Test fun failedWriteOverTheFileSaysItMayBeDamaged() {
+        for (e in listOf(SaveException.Incomplete(100, 40), SaveException.WriteFailed(IOException("disk")))) {
+            assertTrue(damagesFile(e))
+            val r = saveReaction(e, inPlace = true) as SaveReaction.Tell
+            assertTrue(r.offerSaveAs)
+            assertTrue(r.text, r.text.contains("may be damaged") && r.text.contains("changes are kept"))
+        }
+    }
+
+    @Test fun errorsBeforeWritingDontDamageTheFile() {
+        for (e in listOf(SaveException.ReadOnly(), SaveException.Missing(), SaveException.ChangedOnDisk(FileStamp(1, 1), FileStamp(2, 2)))) {
+            assertFalse(damagesFile(e))
+            assertEquals(saveReaction(e), saveReaction(e, inPlace = true))
         }
     }
 

@@ -1612,30 +1612,48 @@ fn replace(content: &mut Vec<BlockContent>, range: DocRange, text: &str) -> Resu
     Ok(())
 }
 
-/// A new empty paragraph with `like`'s paragraph formatting and no identity of its own.
-fn fresh_paragraph(like: &Paragraph, content: Vec<ParagraphContent>) -> Paragraph {
+/// An empty paragraph in the styles' default look, with no identity of its own.
+fn blank_paragraph() -> Paragraph {
     Paragraph {
-        node_type: like.node_type.clone(),
+        node_type: "paragraph".to_owned(),
         para_id: None,
         repeated_para_id: None,
         para_id_attribute: None,
         source_ordinal: None,
         text_id: None,
         extra_attributes: Vec::new(),
-        formatting: like.formatting.clone(),
+        formatting: None,
         property_changes: None,
         p_pr_ins: None,
         p_pr_del: None,
-        content,
-        list_rendering: like.list_rendering.clone(),
+        content: Vec::new(),
+        list_rendering: None,
         rendered_page_break_before: None,
         section_properties: None,
+    }
+}
+
+/// A new paragraph holding `content`, with `like`'s paragraph formatting and no identity of its own.
+fn fresh_paragraph(like: &Paragraph, content: Vec<ParagraphContent>) -> Paragraph {
+    Paragraph {
+        node_type: like.node_type.clone(),
+        formatting: like.formatting.clone(),
+        content,
+        list_rendering: like.list_rendering.clone(),
+        ..blank_paragraph()
     }
 }
 
 fn insert_paragraph(content: &mut Vec<BlockContent>, index: u32, text: &str) -> Result<(), CoreError> {
     let mut count = 0u32;
     each_paragraph(content, &mut |_| count += 1);
+    // A body without paragraphs gets its first one, with nothing to take a look from.
+    if count == 0 && index == 0 {
+        let mut paragraph = blank_paragraph();
+        insert(&mut paragraph, 0, text, (None, Vec::new()))?;
+        content.insert(0, BlockContent::Paragraph(Arc::new(paragraph)));
+        return Ok(());
+    }
     let (at, after) = match index {
         _ if index < count => (spot(content, index)?, false),
         _ if index == count && count > 0 => (spot(content, count - 1)?, true),
@@ -2268,5 +2286,22 @@ mod tests {
 
         let both = DocRunFormat { bold: Some(true), clear: vec![DocRunProperty::Bold], ..Default::default() };
         assert!(doc.set_run_format(span(0, 0, 3), both).is_err());
+    }
+
+    #[test]
+    fn an_empty_body_gets_its_first_paragraph() {
+        let doc = open(&package(""));
+        assert_eq!(doc.paragraph_count().unwrap(), 0);
+        assert!(doc.blocks().unwrap().is_empty());
+        assert!(doc.insert_paragraph(1, String::new()).is_err());
+
+        doc.insert_paragraph(0, String::new()).unwrap();
+        assert_eq!(doc.paragraph_count().unwrap(), 1);
+        doc.replace_text(span(0, 0, 0), "Hello".into()).unwrap();
+        assert_eq!(text(&doc, 0), "Hello");
+
+        let again = open(&doc.save().unwrap());
+        assert_eq!(again.paragraph_count().unwrap(), 1);
+        assert_eq!(text(&again, 0), "Hello");
     }
 }

@@ -37,6 +37,12 @@ class FindTest {
         assertTrue(find(listOf("ecole"), "école").isEmpty())
     }
 
+    @Test fun longLinesSplitBetweenSurrogatePairs() {
+        assertEquals(listOf(""), splitLine("", 2))
+        assertEquals(listOf("ab", "cd", "e"), splitLine("abcde", 2))
+        assertEquals(listOf("a", "😀", "b"), splitLine("a😀b", 2))
+    }
+
     @Test fun stopsAtTheLimit() {
         assertEquals(listOf(TextHit(0, 0, 1), TextHit(0, 1, 2)), find(listOf("aaaa", "aaaa"), "a", limit = 2))
     }

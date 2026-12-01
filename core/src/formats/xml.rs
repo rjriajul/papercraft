@@ -1,4 +1,4 @@
-use encoding_rs::Encoding;
+use encoding_rs::{Encoding, UTF_16BE, UTF_16LE};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
@@ -32,7 +32,9 @@ fn declared_encoding(bytes: &[u8]) -> Option<&'static Encoding> {
     let rest = &decl[at..];
     let open = rest.iter().position(|&b| b == b'"' || b == b'\'')?;
     let len = rest[open + 1..].iter().position(|&b| b == rest[open])?;
-    Encoding::for_label(&rest[open + 1..open + 1 + len])
+    // The declaration was read as ASCII, so the bytes can't be UTF-16 whatever it says (.NET writes "utf-16"
+    // into UTF-8 files); the plain-text guess reads those.
+    Encoding::for_label(&rest[open + 1..open + 1 + len]).filter(|&enc| enc != UTF_16LE && enc != UTF_16BE)
 }
 
 enum Tok {
@@ -180,5 +182,11 @@ mod tests {
         let mut bytes = br#"<?xml version="1.0" encoding="windows-1251"?><p>"#.to_vec();
         bytes.extend_from_slice(b"\xcf\xf0\xe8\xe2\xe5\xf2</p>");
         assert_eq!(format_xml(bytes)[1], "<p>Привет</p>");
+    }
+
+    #[test]
+    fn utf16_label_on_ascii_bytes_reads_as_text() {
+        let bytes = r#"<?xml version="1.0" encoding="utf-16"?><p>café</p>"#.as_bytes().to_vec();
+        assert_eq!(format_xml(bytes), [r#"<?xml version="1.0" encoding="utf-16"?>"#, "<p>café</p>"]);
     }
 }
