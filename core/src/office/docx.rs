@@ -18,7 +18,7 @@ use docx_raster::{FontChains, GlyphCache, ImageCache, ImageMap, RenderResources,
 use ooxml_text::{FontId, FontStore};
 use serde_json::{Number, Value, json};
 
-use super::{Pages, bad};
+use super::{Pages, PrintPage, PrintText, bad};
 use crate::CoreError;
 
 /// Space between pages in the layout's page coordinates, as the engine's own renderer asks for.
@@ -244,6 +244,46 @@ impl Pages for Words {
         }
         Ok(self.text_list(page)?.1)
     }
+
+    fn print_page(&self, index: u32, scale: f32) -> Result<Option<PrintPage>, CoreError> {
+        let Some(drawn) = self.draw(index, scale)? else { return Ok(None) };
+        let page = index as usize;
+        self.with_page(page, |list| {
+            let shown = list.pages.get(page).ok_or_else(|| bad("document", "its pages were not converted"))?;
+            let (width, height) = (px(&shown.width) as f32, px(&shown.height) as f32);
+            let regions = [&shown.header, &shown.footer].into_iter().flatten().map(|region| &region.primitives);
+            let words = std::iter::once(&shown.primitives)
+                .chain(regions)
+                .chain(shown.note_areas.iter().map(|area| &area.primitives))
+                .flatten()
+                .filter_map(print_text)
+                .collect();
+            Ok(Some(PrintPage { width, height, png: drawn.bytes, image: [0.0, 0.0, width, height], words }))
+        })
+    }
+}
+
+/// The text `primitive` paints and where, for a PDF's text layer; runs of spaces stay, as they part the words.
+/// Hidden and turned text is left out.
+fn print_text(primitive: &Primitive) -> Option<PrintText> {
+    let (text, hidden, turned, x, right, baseline, size) = match primitive {
+        Primitive::Text(run) => {
+            // The size from the run's CSS font shorthand (`"bold 14.67px 'Calibri', sans-serif"`).
+            let size = run.font.split_once("px")?.0.split_whitespace().last()?.parse::<f64>().ok()?;
+            let x = px(&run.x);
+            (&run.text, run.hidden, run.rotation_deg.as_ref().map(px), x, x + px(&run.width), px(&run.baseline_y), size)
+        }
+        Primitive::GlyphRun(run) => {
+            let (first, last) = (run.glyphs.first()?, run.glyphs.last()?);
+            (&run.text, run.hidden, run.rotation_deg.as_ref().map(px), first.x, last.x + last.advance, first.y, run.size)
+        }
+        _ => return None,
+    };
+    if hidden || turned.is_some_and(|deg| deg != 0.0) || text.is_empty() {
+        return None;
+    }
+    let width = Some((right - x) as f32);
+    Some(PrintText { text: text.clone(), x: x as f32, baseline: baseline as f32, width, align: 0.0, size: size as f32 })
 }
 
 /// The blocks one page of the layout places, by their display key.

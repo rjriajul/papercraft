@@ -128,6 +128,8 @@ fun HomeScreen(
     var photos by remember { mutableStateOf<List<Uri>?>(null) }
     val pickPdfs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) merging = it }
     val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) photos = it }
+    var office by remember { mutableStateOf<Uri?>(null) }
+    val pickOffice = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { office = it }
     val counts = remember(recents) { recents.groupingBy { categoryOf(it.ext) }.eachCount() }
     val query = search.text.toString().trim()
     val shown = remember(recents, filter, query) {
@@ -174,6 +176,7 @@ fun HomeScreen(
                     when (tile) {
                         Tile.Merge -> pickPdfs.launch(arrayOf("application/pdf"))
                         Tile.Photos -> pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        Tile.Office -> pickOffice.launch(officeMimeTypes)
                         else -> { wanted = tile.tool; pickPdf.launch(arrayOf("application/pdf")) }
                     }
                 } else LazyVerticalGrid(
@@ -220,6 +223,7 @@ fun HomeScreen(
     if (showSettings) SettingsSheet(themeMode, onThemeChange) { showSettings = false }
     merging?.let { MergePdfs(it) { made -> merging = null; made?.let(onMade) } }
     photos?.let { PhotosToPdf(it) { made -> photos = null; made?.let(onMade) } }
+    office?.let { OfficeToPdf(it) { made -> office = null; made?.let(onMade) } }
 }
 
 @Composable
@@ -278,6 +282,7 @@ private fun TypeTiles(counts: Map<Category?, Int>, selected: Category?, onSelect
 private enum class Tile(val label: String, val about: String, val icon: Int, val tool: PdfTool? = null) {
     Merge("Merge PDFs", "Join several PDFs into one", R.drawable.ic_merge),
     Photos("Photos to PDF", "One photo per page", R.drawable.ic_image),
+    Office("Office to PDF", "Word, Excel, PowerPoint", R.drawable.ic_document),
     Pages("Edit pages", "Rotate, delete, reorder, extract", R.drawable.ic_pages, PdfTool.Pages),
     Markup("Mark up & sign", "Text, highlight, pen, signature", R.drawable.ic_edit, PdfTool.Markup),
     Stamp("Page numbers", "And a text watermark", R.drawable.ic_numbers, PdfTool.Stamp),

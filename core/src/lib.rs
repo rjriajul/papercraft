@@ -4,6 +4,7 @@ mod doc_edit;
 mod formats;
 mod mhtml;
 mod office;
+mod office_pdf;
 mod pdf;
 mod pdf_create;
 mod pdf_crop;

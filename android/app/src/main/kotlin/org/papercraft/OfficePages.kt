@@ -11,6 +11,14 @@ import org.papercraft.core.OfficeFamily
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+/** How the core reads a Word, Excel or PowerPoint file with extension [ext]; null for any other file. */
+fun officeFamilyOf(ext: String): OfficeFamily? = if (viewerOf(ext) != Viewer.Office) null else when (categoryOf(ext)) {
+    Category.Docs -> OfficeFamily.DOCUMENT
+    Category.Slides -> OfficeFamily.PRESENTATION
+    Category.Sheets -> OfficeFamily.SPREADSHEET
+    else -> null
+}
+
 /** Word, Excel and PowerPoint files (old binary ones too), drawn by the Rust core. */
 class OfficePages private constructor(private val doc: OfficeDoc, log: OpenLog?) : Pages {
     override val pageCount = doc.pageCount()?.toInt()
@@ -69,12 +77,7 @@ class OfficePages private constructor(private val doc: OfficeDoc, log: OpenLog?)
 
         /** Blocking: reads and parses the whole file. */
         fun open(context: Context, file: DocFile): OfficePages {
-            val family = when (categoryOf(file.ext)) {
-                Category.Docs -> OfficeFamily.DOCUMENT
-                Category.Slides -> OfficeFamily.PRESENTATION
-                Category.Sheets -> OfficeFamily.SPREADSHEET
-                else -> error("Papercraft can't open .${file.ext} files as office files.")
-            }
+            val family = officeFamilyOf(file.ext) ?: error("Papercraft can't open .${file.ext} files as office files.")
             val log = OpenLog.of(context, file)
             val bytes = context.readBytes(file)
             log?.step("read ${bytes.size / 1024} KB")
