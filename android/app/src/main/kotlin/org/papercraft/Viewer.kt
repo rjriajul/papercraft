@@ -82,7 +82,7 @@ import java.io.FileNotFoundException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ViewerScreen(file: DocFile, onBack: () -> Unit, onOpen: (Uri) -> Unit) {
+fun ViewerScreen(file: DocFile, startTool: PdfTool?, onToolStarted: () -> Unit, onBack: () -> Unit, onOpen: (Uri) -> Unit) {
     val context = LocalContext.current
     val viewer = viewerOf(file.ext)
     val editor = editorOf(file.ext)
@@ -93,6 +93,9 @@ fun ViewerScreen(file: DocFile, onBack: () -> Unit, onOpen: (Uri) -> Unit) {
     val find = remember { FindState() }
     var goTo by remember { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf<PdfTool?>(null) }
+    // A tool picked on the home screen: opened once the PDF has loaded, so a password prompt or error keeps the top bar.
+    var pendingTool by rememberSaveable { mutableStateOf(startTool) }
+    LaunchedEffect(Unit) { onToolStarted() }
     val scope = rememberCoroutineScope()
     val saveThumb: (Bitmap) -> Unit = { bmp -> scope.launch(Dispatchers.IO) { runCatching { Thumbnails.save(context, file.uri, bmp) } } }
     BackHandler(onBack = onBack)
@@ -133,6 +136,7 @@ fun ViewerScreen(file: DocFile, onBack: () -> Unit, onOpen: (Uri) -> Unit) {
                         // A locked file's first page must not show on the home screen to anyone holding the phone.
                         PagedViewer(it, barSpace, chrome, toggle, { s -> status = s }, if (password == null) saveThumb else { _ -> }, find, goTo) { goTo = false }
                         // A tool covers the viewer, which stays underneath so closing the tool keeps the reading place.
+                        if (it is PdfDoc) LaunchedEffect(Unit) { pendingTool?.let { t -> tool = t; pendingTool = null } }
                         val open = tool
                         if (open != null && it is PdfDoc) {
                             val close = { tool = null; chrome = true }

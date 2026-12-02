@@ -18,6 +18,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -101,6 +103,7 @@ fun HomeScreen(
     onMade: (Uri) -> Unit,
     onOpen: (DocFile) -> Unit,
     onRemove: (DocFile) -> Unit,
+    onTool: (Uri, PdfTool) -> Unit,
 ) {
     val context = LocalContext.current
     val settings = remember { Settings(context) }
@@ -109,7 +112,12 @@ fun HomeScreen(
     val search = rememberTextFieldState()
     var asGrid by rememberSaveable { mutableStateOf(settings.recentsAsGrid) }
     var showSettings by remember { mutableStateOf(false) }
-    var tools by remember { mutableStateOf(false) }
+    var wanted by rememberSaveable { mutableStateOf<PdfTool?>(null) }
+    val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val tool = wanted
+        wanted = null
+        if (uri != null && tool != null) onTool(uri, tool)
+    }
     var merging by remember { mutableStateOf<List<Uri>?>(null) }
     var photos by remember { mutableStateOf<List<Uri>?>(null) }
     val pickPdfs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) merging = it }
@@ -140,16 +148,6 @@ fun HomeScreen(
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Papercraft", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                Box {
-                    IconButton({ tools = true }) { Icon(painterResource(R.drawable.ic_pages), "PDF tools") }
-                    DropdownMenu(tools, { tools = false }) {
-                        DropdownMenuItem(text = { Text("Merge PDFs") }, onClick = { tools = false; pickPdfs.launch(arrayOf("application/pdf")) })
-                        DropdownMenuItem(text = { Text("Photos to PDF") }, onClick = {
-                            tools = false
-                            pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        })
-                    }
-                }
                 IconButton({ showSettings = true }) { Icon(painterResource(R.drawable.ic_tune), "Settings") }
             }
             if (recents.isNotEmpty()) SearchField(search, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp))
@@ -166,6 +164,15 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        ToolTiles { tile ->
+                            when (tile) {
+                                Tile.Merge -> pickPdfs.launch(arrayOf("application/pdf"))
+                                Tile.Photos -> pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                else -> { wanted = tile.tool; pickPdf.launch(arrayOf("application/pdf")) }
+                            }
+                        }
+                    }
                     if (recents.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) { FirstRun(Modifier.padding(top = 48.dp)) }
                         return@LazyVerticalGrid
@@ -253,6 +260,44 @@ private fun TypeTiles(counts: Map<Category?, Int>, selected: Category?, onSelect
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** The PDF tools on the home screen. Those with a [tool] ask for one PDF and open it with that tool. */
+private enum class Tile(val label: String, val icon: Int, val tool: PdfTool? = null) {
+    Merge("Merge PDFs", R.drawable.ic_merge),
+    Photos("Photos to PDF", R.drawable.ic_image),
+    Pages("Edit pages", R.drawable.ic_pages, PdfTool.Pages),
+    Markup("Mark up & sign", R.drawable.ic_edit, PdfTool.Markup),
+    Stamp("Numbers & watermark", R.drawable.ic_numbers, PdfTool.Stamp),
+}
+
+@Composable
+private fun ToolTiles(onSelect: (Tile) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("PDF tools", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        Tile.entries.chunked(3).forEach { row ->
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { t ->
+                    Surface(
+                        onClick = { onSelect(t) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Column(
+                            Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(painterResource(t.icon), null, tint = MaterialTheme.colorScheme.primary)
+                            Text(t.label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2)
+                        }
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

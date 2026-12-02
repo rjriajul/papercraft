@@ -82,6 +82,9 @@ fun App(launchUri: Uri?, themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Uni
     var launching by rememberSaveable { mutableStateOf(launchUri != null) }
     var restored by rememberSaveable(stateSaver = DocFileSaver) { mutableStateOf<DocFile?>(null) }
 
+    // The tool to open the next file with, picked on the home screen. Cleared by the viewer once used.
+    var startTool by rememberSaveable { mutableStateOf<PdfTool?>(null) }
+
     suspend fun openUri(uri: Uri) {
         // Keeps access after restart (read and write when the provider allows it), if the sending app allows it.
         val kept = context.keepAccess(uri)
@@ -144,7 +147,8 @@ fun App(launchUri: Uri?, themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Uni
             onMade = { scope.launch { openUri(it) } },
             onOpen = { openRecent(it) },
             onRemove = { recents = store.remove(it) },
+            onTool = { uri, tool -> scope.launch { startTool = tool; openUri(uri) } },
         )
-        else ViewerScreen(current, onBack = ::back, onOpen = { scope.launch { openUri(it) } })
+        else ViewerScreen(current, startTool, onToolStarted = { startTool = null }, onBack = ::back, onOpen = { scope.launch { openUri(it) } })
     }
 }
