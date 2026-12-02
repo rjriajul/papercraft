@@ -45,6 +45,7 @@ import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -95,6 +96,8 @@ fun ViewerScreen(file: DocFile, startTool: PdfTool?, onToolStarted: () -> Unit, 
     var tool by rememberSaveable { mutableStateOf<PdfTool?>(null) }
     // A tool picked on the home screen: opened once the PDF has loaded, so a password prompt or error keeps the top bar.
     var pendingTool by rememberSaveable { mutableStateOf(startTool) }
+    // Opened with a password: the menu offers to remove it rather than add one.
+    var pdfLocked by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { onToolStarted() }
     val scope = rememberCoroutineScope()
     val saveThumb: (Bitmap) -> Unit = { bmp -> scope.launch(Dispatchers.IO) { runCatching { Thumbnails.save(context, file.uri, bmp) } } }
@@ -137,6 +140,7 @@ fun ViewerScreen(file: DocFile, startTool: PdfTool?, onToolStarted: () -> Unit, 
                         PagedViewer(it, barSpace, chrome, toggle, { s -> status = s }, if (password == null) saveThumb else { _ -> }, find, goTo) { goTo = false }
                         // A tool covers the viewer, which stays underneath so closing the tool keeps the reading place.
                         if (it is PdfDoc) LaunchedEffect(Unit) { pendingTool?.let { t -> tool = t; pendingTool = null } }
+                        SideEffect { pdfLocked = password != null }
                         val open = tool
                         if (open != null && it is PdfDoc) {
                             val close = { tool = null; chrome = true }
@@ -145,6 +149,9 @@ fun ViewerScreen(file: DocFile, startTool: PdfTool?, onToolStarted: () -> Unit, 
                                 PdfTool.Pages -> PdfPagesScreen(it, file, close, saved)
                                 PdfTool.Markup -> PdfMarkupScreen(it, file, close, saved)
                                 PdfTool.Stamp -> PdfStampScreen(it, file, close, saved)
+                                PdfTool.Protect -> PdfProtectDialog(it, file, close, saved)
+                                PdfTool.Unlock -> PdfUnlockDialog(it, file, password != null, close, saved)
+                                PdfTool.Compress -> PdfCompressDialog(it, file, close, saved)
                             }
                         }
                     }
@@ -159,7 +166,7 @@ fun ViewerScreen(file: DocFile, startTool: PdfTool?, onToolStarted: () -> Unit, 
                 if (find.open) FindBar(find, WindowInsets.statusBarsIgnoringVisibility)
                 else ViewerTopBar(file, status, onBack, scroll = null, windowInsets = WindowInsets.statusBarsIgnoringVisibility, onFind = if (viewer == Viewer.Office || viewer == Viewer.Pdf) find::show else null, onEdit = editor?.let { { editing = true } },
                     onGoTo = if (viewer == Viewer.Pdf || (viewer == Viewer.Office && categoryOf(file.ext) != Category.Sheets)) { { goTo = true } } else null,
-                    onTool = if (viewer == Viewer.Pdf) { t -> tool = t } else null)
+                    onTool = if (viewer == Viewer.Pdf) { t -> tool = t } else null, locked = pdfLocked)
             }
         }
     } else {
@@ -203,7 +210,7 @@ private fun SystemBarsVisible(visible: Boolean) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ViewerTopBar(file: DocFile, status: String?, onBack: () -> Unit, scroll: TopAppBarScrollBehavior?, windowInsets: WindowInsets, onFind: (() -> Unit)?, onEdit: (() -> Unit)? = null, onGoTo: (() -> Unit)? = null, onTool: ((PdfTool) -> Unit)? = null) {
+private fun ViewerTopBar(file: DocFile, status: String?, onBack: () -> Unit, scroll: TopAppBarScrollBehavior?, windowInsets: WindowInsets, onFind: (() -> Unit)?, onEdit: (() -> Unit)? = null, onGoTo: (() -> Unit)? = null, onTool: ((PdfTool) -> Unit)? = null, locked: Boolean = false) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     TopAppBar(
@@ -225,7 +232,7 @@ private fun ViewerTopBar(file: DocFile, status: String?, onBack: () -> Unit, scr
                 IconButton({ menu = true }) { Icon(painterResource(R.drawable.ic_more), "More options") }
                 DropdownMenu(menu, { menu = false }) {
                     onGoTo?.let { DropdownMenuItem(text = { Text("Go to page") }, onClick = { menu = false; it() }) }
-                    onTool?.let { pick -> PdfTool.entries.forEach { t -> DropdownMenuItem(text = { Text(t.label) }, onClick = { menu = false; pick(t) }) } }
+                    onTool?.let { pick -> PdfTool.entries.filter { it.fits(locked) }.forEach { t -> DropdownMenuItem(text = { Text(t.label) }, onClick = { menu = false; pick(t) }) } }
                     DropdownMenuItem(text = { Text("Open with another app") }, onClick = { menu = false; openElsewhere(context, file.uri) })
                 }
             }
