@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -93,6 +94,8 @@ fun ViewerScreen(file: DocFile, startTool: PdfTool?, onToolStarted: () -> Unit, 
     val find = remember { FindState() }
     var goTo by remember { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf<PdfTool?>(null) }
+    // The page the PDF is on, from 0, for tools that start there.
+    var page by rememberSaveable { mutableIntStateOf(0) }
     // A tool picked on the home screen: opened once the PDF has loaded, so a password prompt or error keeps the top bar.
     var pendingTool by rememberSaveable { mutableStateOf(startTool) }
     LaunchedEffect(Unit) { onToolStarted() }
@@ -134,7 +137,7 @@ fun ViewerScreen(file: DocFile, startTool: PdfTool?, onToolStarted: () -> Unit, 
                 Viewer.Pdf -> PdfUnlock(file) { password, attempt, locked ->
                     Loaded<Pages>(file, { PdfDoc.open(this, file.uri, password) }, release = Pages::closeLater, key = attempt, locked = locked) {
                         // A locked file's first page must not show on the home screen to anyone holding the phone.
-                        PagedViewer(it, barSpace, chrome, toggle, { s -> status = s }, if (password == null) saveThumb else { _ -> }, find, goTo) { goTo = false }
+                        PagedViewer(it, barSpace, chrome, toggle, { s -> status = s }, if (password == null) saveThumb else { _ -> }, find, goTo, { goTo = false }) { p -> page = p }
                         // A tool covers the viewer, which stays underneath so closing the tool keeps the reading place.
                         if (it is PdfDoc) LaunchedEffect(Unit) { pendingTool?.let { t -> tool = t; pendingTool = null } }
                         val open = tool
@@ -145,6 +148,8 @@ fun ViewerScreen(file: DocFile, startTool: PdfTool?, onToolStarted: () -> Unit, 
                                 PdfTool.Pages -> PdfPagesScreen(it, file, close, saved)
                                 PdfTool.Markup -> PdfMarkupScreen(it, file, close, saved)
                                 PdfTool.Stamp -> PdfStampScreen(it, file, close, saved)
+                                PdfTool.Jpg -> PdfJpgDialog(it, file, page, close)
+                                PdfTool.Crop -> PdfCropScreen(it, file, page, close, saved)
                             }
                         }
                     }

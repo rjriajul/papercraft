@@ -6,6 +6,7 @@ mod mhtml;
 mod office;
 mod pdf;
 mod pdf_create;
+mod pdf_crop;
 mod pdf_marks;
 mod pdf_pages;
 mod pdf_stamp;

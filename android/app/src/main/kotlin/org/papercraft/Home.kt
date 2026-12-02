@@ -281,6 +281,8 @@ private enum class Tile(val label: String, val about: String, val icon: Int, val
     Pages("Edit pages", "Rotate, delete, reorder, extract", R.drawable.ic_pages, PdfTool.Pages),
     Markup("Mark up & sign", "Text, highlight, pen, signature", R.drawable.ic_edit, PdfTool.Markup),
     Stamp("Page numbers", "And a text watermark", R.drawable.ic_numbers, PdfTool.Stamp),
+    Jpg("PDF to JPG", "Save pages as pictures", R.drawable.ic_image, PdfTool.Jpg),
+    Crop("Crop PDF", "Cut off margins", R.drawable.ic_crop, PdfTool.Crop),
 }
 
 @Composable

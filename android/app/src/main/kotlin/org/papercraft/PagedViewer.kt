@@ -156,6 +156,7 @@ fun PagedViewer(
     find: FindState,
     goTo: Boolean = false,
     onGoToClose: () -> Unit = {},
+    onPage: (Int) -> Unit = {},
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenWidth = maxWidth
@@ -329,7 +330,7 @@ fun PagedViewer(
                 else (info.visibleItemsInfo.lastOrNull { it.offset <= middle }?.index ?: 0) + 1
             }
         }
-        LaunchedEffect(current, lastPage) { onStatus("Page $current of ${lastPage ?: "…"}") }
+        LaunchedEffect(current, lastPage) { onStatus("Page $current of ${lastPage ?: "…"}"); onPage(current - 1) }
 
         AnimatedVisibility(
             chrome,
