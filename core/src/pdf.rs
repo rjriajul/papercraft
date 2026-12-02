@@ -65,7 +65,7 @@ pub(crate) struct Engine<'a> {
 type Job = Box<dyn for<'a> FnOnce(&mut Engine<'a>) + Send>;
 
 static ENGINE: LazyLock<Result<Sender<Job>, String>> = LazyLock::new(start);
-static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+pub(crate) static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 // Limit: at most 16 MP (64 MB) per page bitmap, under Android's 100 MB draw limit; tile very tall pages to make them sharper.
 const MAX_PIXELS: f64 = 16e6;

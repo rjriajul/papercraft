@@ -45,6 +45,34 @@ trait Pages {
     fn page_width(&self) -> Option<f32> {
         None
     }
+    /// How many pages the file prints on: a sheet may take several.
+    fn print_count(&self) -> u32 {
+        self.page_count().unwrap_or(0)
+    }
+    /// Printed page `index` with its picture drawn at `scale` (1.0 is 96 dpi); `None` past the last.
+    fn print_page(&self, index: u32, scale: f32) -> Result<Option<PrintPage>, CoreError>;
+}
+
+/// A page as it goes into a PDF, in pixels at 96 dpi from its top-left corner.
+pub(crate) struct PrintPage {
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    /// PNG of the page's content, and the box it fills: left, top, width, height.
+    pub(crate) png: Vec<u8>,
+    pub(crate) image: [f32; 4],
+    pub(crate) words: Vec<PrintText>,
+}
+
+/// A run of text on a [`PrintPage`], its baseline starting at `x`.
+pub(crate) struct PrintText {
+    pub(crate) text: String,
+    pub(crate) x: f32,
+    pub(crate) baseline: f32,
+    /// How wide the run is drawn; `None` when the engine doesn't say, and `x` is then where `align` anchors it.
+    pub(crate) width: Option<f32>,
+    /// Where `x` sits along a run without a width: 0 its left end, 0.5 its middle, 1 its right end.
+    pub(crate) align: f32,
+    pub(crate) size: f32,
 }
 
 /// A Word, Excel or PowerPoint file, opened once and drawn one page at a time.
@@ -149,5 +177,15 @@ impl OfficeDoc {
     /// of its drawing; 0 when nothing is missing or past the last page.
     pub fn skipped_on_page(&self, index: u32) -> Result<u32, CoreError> {
         self.ask(move |doc| doc.skipped_on_page(index))
+    }
+}
+
+impl OfficeDoc {
+    pub(crate) fn print_count(&self) -> Result<u32, CoreError> {
+        self.ask(|doc| Ok(doc.print_count()))
+    }
+
+    pub(crate) fn print_page(&self, index: u32, scale: f32) -> Result<Option<PrintPage>, CoreError> {
+        self.ask(move |doc| doc.print_page(index, scale))
     }
 }

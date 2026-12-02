@@ -1,9 +1,9 @@
 use std::io::Cursor;
 
-use betteroffice_pptx::{GraphicFrameData, PngTarget, Presentation, RenderOptions, ShapeNode, Slide, TextBody};
+use betteroffice_pptx::{GraphicFrameData, PngTarget, Presentation, Primitive, RenderOptions, ShapeNode, Slide, TextBody};
 use office_oxide::cfb::CfbReader;
 
-use super::{Pages, bad};
+use super::{Pages, PrintPage, PrintText, bad};
 use crate::CoreError;
 
 pub(super) struct Slides(Presentation);
@@ -110,6 +110,42 @@ impl Pages for Slides {
 
     fn notes(&self, index: u32) -> Result<Option<String>, CoreError> {
         Ok(self.slide(index).map(|slide| slide.notes.trim()).filter(|notes| !notes.is_empty()).map(str::to_owned))
+    }
+
+    fn print_page(&self, index: u32, scale: f32) -> Result<Option<PrintPage>, CoreError> {
+        let Some(png) = self.render(index, scale)? else { return Ok(None) };
+        let list = self.0.render_slide(index as usize).map_err(|e| bad("presentation", e))?.display_list;
+        let mut words = Vec::new();
+        push_words(&list.primitives, &mut words);
+        let image = [0.0, 0.0, list.width, list.height];
+        Ok(Some(PrintPage { width: list.width, height: list.height, png, image, words }))
+    }
+}
+
+/// The text runs `primitives` paint, tables and charts included. Turned or flipped boxes are left out.
+// Limit: text in a turned box isn't in the PDF's text layer; turning its words with the box lifts it.
+fn push_words(primitives: &[Primitive], out: &mut Vec<PrintText>) {
+    for primitive in primitives {
+        match primitive {
+            Primitive::TextBox { lines, transform, .. } if transform.is_identity() => {
+                for line in lines {
+                    out.extend(line.runs.iter().filter(|run| !run.text.is_empty()).map(|run| PrintText {
+                        text: run.text.clone(),
+                        x: run.x,
+                        baseline: line.baseline - run.baseline_offset_px,
+                        width: Some(run.width),
+                        align: 0.0,
+                        size: run.font_size_px,
+                    }));
+                }
+            }
+            Primitive::Table { primitives, transform, .. } | Primitive::Chart { primitives, transform, .. }
+                if transform.is_identity() =>
+            {
+                push_words(primitives, out)
+            }
+            _ => {}
+        }
     }
 }
 

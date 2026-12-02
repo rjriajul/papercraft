@@ -93,6 +93,7 @@ fun ViewerScreen(file: DocFile, startTool: PdfTool?, onToolStarted: () -> Unit, 
     val find = remember { FindState() }
     var goTo by remember { mutableStateOf(false) }
     var tool by rememberSaveable { mutableStateOf<PdfTool?>(null) }
+    var savingPdf by remember { mutableStateOf(false) }
     // A tool picked on the home screen: opened once the PDF has loaded, so a password prompt or error keeps the top bar.
     var pendingTool by rememberSaveable { mutableStateOf(startTool) }
     LaunchedEffect(Unit) { onToolStarted() }
@@ -159,8 +160,10 @@ fun ViewerScreen(file: DocFile, startTool: PdfTool?, onToolStarted: () -> Unit, 
                 if (find.open) FindBar(find, WindowInsets.statusBarsIgnoringVisibility)
                 else ViewerTopBar(file, status, onBack, scroll = null, windowInsets = WindowInsets.statusBarsIgnoringVisibility, onFind = if (viewer == Viewer.Office || viewer == Viewer.Pdf) find::show else null, onEdit = editor?.let { { editing = true } },
                     onGoTo = if (viewer == Viewer.Pdf || (viewer == Viewer.Office && categoryOf(file.ext) != Category.Sheets)) { { goTo = true } } else null,
-                    onTool = if (viewer == Viewer.Pdf) { t -> tool = t } else null)
+                    onTool = if (viewer == Viewer.Pdf) { t -> tool = t } else null,
+                    onSavePdf = if (viewer == Viewer.Office) { { savingPdf = true } } else null)
             }
+            if (savingPdf) OfficeToPdf(file.uri) { made -> savingPdf = false; made?.let(onOpen) }
         }
     } else {
         val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
@@ -203,7 +206,7 @@ private fun SystemBarsVisible(visible: Boolean) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ViewerTopBar(file: DocFile, status: String?, onBack: () -> Unit, scroll: TopAppBarScrollBehavior?, windowInsets: WindowInsets, onFind: (() -> Unit)?, onEdit: (() -> Unit)? = null, onGoTo: (() -> Unit)? = null, onTool: ((PdfTool) -> Unit)? = null) {
+private fun ViewerTopBar(file: DocFile, status: String?, onBack: () -> Unit, scroll: TopAppBarScrollBehavior?, windowInsets: WindowInsets, onFind: (() -> Unit)?, onEdit: (() -> Unit)? = null, onGoTo: (() -> Unit)? = null, onTool: ((PdfTool) -> Unit)? = null, onSavePdf: (() -> Unit)? = null) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     TopAppBar(
@@ -225,6 +228,7 @@ private fun ViewerTopBar(file: DocFile, status: String?, onBack: () -> Unit, scr
                 IconButton({ menu = true }) { Icon(painterResource(R.drawable.ic_more), "More options") }
                 DropdownMenu(menu, { menu = false }) {
                     onGoTo?.let { DropdownMenuItem(text = { Text("Go to page") }, onClick = { menu = false; it() }) }
+                    onSavePdf?.let { DropdownMenuItem(text = { Text("Save as PDF") }, onClick = { menu = false; it() }) }
                     onTool?.let { pick -> PdfTool.entries.forEach { t -> DropdownMenuItem(text = { Text(t.label) }, onClick = { menu = false; pick(t) }) } }
                     DropdownMenuItem(text = { Text("Open with another app") }, onClick = { menu = false; openElsewhere(context, file.uri) })
                 }
