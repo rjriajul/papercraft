@@ -3,6 +3,7 @@ package org.papercraft
 import android.net.Uri
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +38,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -54,6 +56,8 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -112,6 +116,8 @@ fun HomeScreen(
     val search = rememberTextFieldState()
     var asGrid by rememberSaveable { mutableStateOf(settings.recentsAsGrid) }
     var showSettings by remember { mutableStateOf(false) }
+    var onTools by rememberSaveable { mutableStateOf(false) }
+    BackHandler(onTools) { onTools = false }
     var wanted by rememberSaveable { mutableStateOf<PdfTool?>(null) }
     val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val tool = wanted
@@ -134,8 +140,14 @@ fun HomeScreen(
         modifier = Modifier.semantics { paneTitle = "Papercraft" },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(!onTools, { onTools = false }, { Icon(painterResource(R.drawable.ic_home), null) }, label = { Text("Files") })
+                NavigationBarItem(onTools, { onTools = true }, { Icon(painterResource(R.drawable.ic_tools), null) }, label = { Text("Tools") })
+            }
+        },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (!onTools) ExtendedFloatingActionButton(
                 onClick = { picker.launch(arrayOf("*/*")) },
                 icon = { Icon(painterResource(R.drawable.ic_add), null) },
                 text = { Text("Open file") },
@@ -150,7 +162,7 @@ fun HomeScreen(
                 Text("Papercraft", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 IconButton({ showSettings = true }) { Icon(painterResource(R.drawable.ic_tune), "Settings") }
             }
-            if (recents.isNotEmpty()) SearchField(search, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp))
+            if (!onTools && recents.isNotEmpty()) SearchField(search, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp))
             else Spacer(Modifier.height(12.dp))
             // The sheet: content sits on one raised layer above the tinted backdrop.
             Surface(
@@ -158,21 +170,18 @@ fun HomeScreen(
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 color = MaterialTheme.colorScheme.surface,
             ) {
-                LazyVerticalGrid(
+                if (onTools) ToolTiles(Modifier.padding(bottom = padding.calculateBottomPadding())) { tile ->
+                    when (tile) {
+                        Tile.Merge -> pickPdfs.launch(arrayOf("application/pdf"))
+                        Tile.Photos -> pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        else -> { wanted = tile.tool; pickPdf.launch(arrayOf("application/pdf")) }
+                    }
+                } else LazyVerticalGrid(
                     columns = GridCells.Adaptive(148.dp),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = padding.calculateBottomPadding() + 96.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        ToolTiles { tile ->
-                            when (tile) {
-                                Tile.Merge -> pickPdfs.launch(arrayOf("application/pdf"))
-                                Tile.Photos -> pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                else -> { wanted = tile.tool; pickPdf.launch(arrayOf("application/pdf")) }
-                            }
-                        }
-                    }
                     if (recents.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) { FirstRun(Modifier.padding(top = 48.dp)) }
                         return@LazyVerticalGrid
@@ -266,20 +275,23 @@ private fun TypeTiles(counts: Map<Category?, Int>, selected: Category?, onSelect
 }
 
 /** The PDF tools on the home screen. Those with a [tool] ask for one PDF and open it with that tool. */
-private enum class Tile(val label: String, val icon: Int, val tool: PdfTool? = null) {
-    Merge("Merge PDFs", R.drawable.ic_merge),
-    Photos("Photos to PDF", R.drawable.ic_image),
-    Pages("Edit pages", R.drawable.ic_pages, PdfTool.Pages),
-    Markup("Mark up & sign", R.drawable.ic_edit, PdfTool.Markup),
-    Stamp("Numbers & watermark", R.drawable.ic_numbers, PdfTool.Stamp),
+private enum class Tile(val label: String, val about: String, val icon: Int, val tool: PdfTool? = null) {
+    Merge("Merge PDFs", "Join several PDFs into one", R.drawable.ic_merge),
+    Photos("Photos to PDF", "One photo per page", R.drawable.ic_image),
+    Pages("Edit pages", "Rotate, delete, reorder, extract", R.drawable.ic_pages, PdfTool.Pages),
+    Markup("Mark up & sign", "Text, highlight, pen, signature", R.drawable.ic_edit, PdfTool.Markup),
+    Stamp("Page numbers", "And a text watermark", R.drawable.ic_numbers, PdfTool.Stamp),
 }
 
 @Composable
-private fun ToolTiles(onSelect: (Tile) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun ToolTiles(modifier: Modifier, onSelect: (Tile) -> Unit) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Text("PDF tools", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-        Tile.entries.chunked(3).forEach { row ->
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Tile.entries.chunked(2).forEach { row ->
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { t ->
                     Surface(
                         onClick = { onSelect(t) },
@@ -287,17 +299,14 @@ private fun ToolTiles(onSelect: (Tile) -> Unit) {
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
-                        Column(
-                            Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(painterResource(t.icon), null, tint = MaterialTheme.colorScheme.primary)
-                            Text(t.label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2)
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(painterResource(t.icon), null, Modifier.padding(bottom = 8.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(t.label, style = MaterialTheme.typography.titleSmall)
+                            Text(t.about, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
