@@ -21,6 +21,9 @@ enum class PdfTool(val label: String) {
     Stamp("Page numbers & watermark"),
     Jpg("Save as JPG"),
     Crop("Crop"),
+    Protect("Protect with password"),
+    Unlock("Remove password"),
+    Compress("Compress"),
 }
 
 /** The name to suggest for a new PDF made from [name]: "Report.pdf" and "signed" give "Report (signed).pdf". */

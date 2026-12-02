@@ -53,7 +53,7 @@ pub struct PdfFile {
     pub(crate) id: u64,
     sizes: Vec<PdfPageSize>,
     /// What opened it, so [`PdfFile::edit_copy`] can open a copy.
-    password: Option<String>,
+    pub(crate) password: Option<String>,
 }
 
 /// The engine thread's state. The PDF tools (`pdf_*.rs`) reach it through [`ask`].

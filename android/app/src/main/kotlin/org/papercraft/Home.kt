@@ -288,6 +288,9 @@ private enum class Tile(val label: String, val about: String, val icon: Int, val
     Stamp("Page numbers", "And a text watermark", R.drawable.ic_numbers, PdfTool.Stamp),
     Jpg("PDF to JPG", "Save pages as pictures", R.drawable.ic_image, PdfTool.Jpg),
     Crop("Crop PDF", "Cut off margins", R.drawable.ic_crop, PdfTool.Crop),
+    Protect("Protect PDF", "Add a password", R.drawable.ic_lock, PdfTool.Protect),
+    Unlock("Unlock PDF", "Remove the password", R.drawable.ic_lock_open, PdfTool.Unlock),
+    Compress("Compress PDF", "Make the file smaller", R.drawable.ic_compress, PdfTool.Compress),
 }
 
 @Composable

@@ -18,7 +18,8 @@ chardetng = "1"
 csv = "1.4.0"
 mail-parser = "1.0.2"
 # png: Word pictures in encodings the engine can't draw (JPEG-compressed TIFF) are re-encoded as PNG.
-image = { version = "0.25.10", default-features = false, features = ["tiff", "png"] }
+# jpeg: Compress PDF decodes big photos and re-encodes them smaller.
+image = { version = "0.25.10", default-features = false, features = ["tiff", "png", "jpeg"] }
 # Gunzips .emz/.wmz Word pictures; already in the build through image and tiff.
 flate2 = "1"
 # Latin + Hebrew/Arabic fonts only; CJK (26.7 MB) stays out of the APK.
@@ -42,6 +43,10 @@ betteroffice-xlsx-model = "0.6.0"
 betteroffice-xlsx-parse = "0.6.0"
 quick-xml = "0.41"
 oem_cp = "2.1"
+# PDFium can't write encryption: Protect PDF encrypts with lopdf (AES-256), and Compress PDF rewrites images with it.
+lopdf = { version = "0.47", default-features = false }
+# The AES-256 key for Protect PDF; already in the build through lopdf.
+getrandom = "0.4"
 pdfium-render = { version = "0.9.6", default-features = false, features = ["pdfium_8125"] } # bindings only; libpdfium.so is bblanchon/pdfium-binaries chromium/8125 (build.gradle.kts, ci.yml)
 
 [dev-dependencies]
