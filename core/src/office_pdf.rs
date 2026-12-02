@@ -72,7 +72,10 @@ impl OfficePdf {
 impl Drop for OfficePdf {
     fn drop(&mut self) {
         let id = self.id;
-        let _ = ask(move |engine| Ok(drop(engine.docs.remove(&id))));
+        let _ = ask(move |engine| {
+            engine.docs.remove(&id);
+            Ok(())
+        });
     }
 }
 

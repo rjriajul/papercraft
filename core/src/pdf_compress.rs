@@ -157,7 +157,7 @@ fn smaller(doc: &Document, image: &Stream, drawn: (f32, f32), dpi: f32, quality:
     let height = u32::try_from(d.get(b"Height").and_then(Object::as_i64).ok()?).ok().filter(|&h| h > 0)?;
     let channels = channels(doc, d.get_deref(b"ColorSpace", doc).ok()?)?;
     let scale = (drawn.0 / 72.0 * dpi / width as f32).max(drawn.1 / 72.0 * dpi / height as f32);
-    if !(scale < WORTH_IT) || u64::from(width) * u64::from(height) > MAX_PIXELS {
+    if scale.is_nan() || scale >= WORTH_IT || u64::from(width) * u64::from(height) > MAX_PIXELS {
         return None;
     }
     let pixels = match image.filters().unwrap_or_default().as_slice() {
